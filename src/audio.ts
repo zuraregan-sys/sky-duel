@@ -802,8 +802,8 @@ export class Sound {
   setStall(active: boolean) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    this.stallGain?.gain.setTargetAtTime(active ? 0.028 : 0, t, active ? 0.03 : 0.12);
-    this.buffetGain?.gain.setTargetAtTime(active ? 0.055 : 0, t, 0.12);
+    this.stallGain?.gain.setTargetAtTime(active ? 0.018 : 0, t, active ? 0.03 : 0.12);
+    this.buffetGain?.gain.setTargetAtTime(active ? 0.03 : 0, t, 0.12);
   }
 
   updateEngine(throttle: number, speed: number, maxSpeed: number, alive: boolean, kind: PlaneKind) {

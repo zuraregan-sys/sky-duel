@@ -424,7 +424,7 @@ export class UI {
 
   setStall(amount: number) {
     const el = this.el['stall'];
-    const active = amount > 0.12;
+    const active = amount > 0.22;
     el.classList.toggle('hidden', !active);
     el.style.opacity = String(Math.min(1, 0.35 + amount));
     el.style.transform = `translateX(-50%) scale(${1 + Math.min(0.25, amount * 0.3)})`;

@@ -45,7 +45,7 @@ The HUD **SYSTEMS** panel tracks ENG / WING / TAIL damage. Every impact punches 
 
 ## Aircraft (propellers → jets)
 
-All silhouettes are procedural, with the cues of their real counterparts: elliptical Spitfire wings, the Corsair's gull wing, swept Sabre and MiG wings, the Phantom's twin tails and the Raptor's delta planform.
+All silhouettes are procedural, with the cues of their real counterparts: smooth lofted fuselages, tapered airfoil wings, elliptical Spitfire wings, the Corsair's gull wing, swept Sabre and MiG wings, the Phantom's twin tails and the Raptor's delta planform. Panel seams, rivets, exhaust/oil streaks, canopies, exhaust stacks, belly scoop, pitot tubes and era-specific markings are modelled into the airframes.
 
 | Level | Aircraft | Price | Class |
 | --- | --- | --- | --- |

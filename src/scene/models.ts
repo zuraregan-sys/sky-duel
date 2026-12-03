@@ -17,79 +17,439 @@ export interface PlaneMesh {
   resetDamage(): void;
 }
 
-function bodyMaterial(color: string, metalness = 0.34, roughness = 0.48) {
-  return new THREE.MeshStandardMaterial({
+/* ------------------------------------------------------------------ materials */
+
+function paint(color: string, metalness = 0.4, roughness = 0.38) {
+  return new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(color),
     metalness,
     roughness,
-    flatShading: true,
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.28,
+    side: THREE.DoubleSide,
   });
 }
 
-/** Wing planform in (span, chord) space. +Y in the shape ends up pointing at the nose. */
-function wingShape(span: number, rootChord: number, tipChord: number, sweep: number, style: WingStyle) {
-  const s = new THREE.Shape();
-  if (style === 'elliptical') {
-    s.moveTo(0, rootChord * 0.5);
-    s.bezierCurveTo(span * 0.38, rootChord * 0.48, span * 0.8, tipChord * 0.6 - sweep * 0.4, span, tipChord * 0.12 - sweep);
-    s.lineTo(span, -tipChord * 0.12 - sweep);
-    s.bezierCurveTo(span * 0.8, -tipChord * 0.6 - sweep * 0.4, span * 0.38, -rootChord * 0.48, 0, -rootChord * 0.5);
-  } else if (style === 'delta') {
-    s.moveTo(0, rootChord * 0.5);
-    s.lineTo(span, -sweep + tipChord * 0.3);
-    s.lineTo(span, -sweep - tipChord * 0.5);
-    s.lineTo(0, -rootChord * 0.5);
-  } else {
-    s.moveTo(0, rootChord * 0.5);
-    s.lineTo(span, tipChord * 0.5 - sweep);
-    s.lineTo(span, -tipChord * 0.5 - sweep);
-    s.lineTo(0, -rootChord * 0.5);
+/** Shared panel-line / rivet / grime detail texture. White base so the paint colour shows through. */
+function detailTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#f2f2f0';
+  ctx.fillRect(0, 0, size, size);
+
+  // fine surface noise
+  for (let i = 0; i < 2200; i++) {
+    ctx.fillStyle = `rgba(0,0,0,${0.015 + Math.random() * 0.035})`;
+    ctx.fillRect(Math.random() * size, Math.random() * size, 1 + Math.random() * 2, 1 + Math.random() * 2);
   }
-  s.closePath();
-  return s;
+
+  // panel seams
+  ctx.strokeStyle = 'rgba(35,38,40,0.3)';
+  ctx.lineWidth = 1.2;
+  for (let i = 0; i < 7; i++) {
+    const x = (i + 0.5) * (size / 7) + (Math.random() - 0.5) * 10;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + (Math.random() - 0.5) * 14, size);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 9; i++) {
+    const y = (i + 0.5) * (size / 9) + (Math.random() - 0.5) * 8;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(size, y + (Math.random() - 0.5) * 10);
+    ctx.stroke();
+  }
+
+  // rivets along the seams
+  ctx.fillStyle = 'rgba(55,58,60,0.35)';
+  for (let i = 0; i < 7; i++) {
+    const x = (i + 0.5) * (size / 7);
+    for (let y = 8; y < size; y += 18) ctx.fillRect(x + 2, y, 1.4, 1.4);
+  }
+
+  // exhaust / oil streaks
+  for (let i = 0; i < 14; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size * 0.7;
+    const h = 30 + Math.random() * 120;
+    const g = ctx.createLinearGradient(x, y, x, y + h);
+    g.addColorStop(0, 'rgba(30,28,24,0.13)');
+    g.addColorStop(1, 'rgba(30,28,24,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, 3 + Math.random() * 4, h);
+  }
+
+  // scratches
+  ctx.strokeStyle = 'rgba(90,90,86,0.22)';
+  ctx.lineWidth = 0.8;
+  for (let i = 0; i < 40; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (Math.random() - 0.5) * 22, y + (Math.random() - 0.5) * 22);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
 }
 
-function wingGeometry(
-  span: number,
-  rootChord: number,
-  tipChord: number,
-  sweep: number,
-  style: WingStyle,
-  thickness: number,
-  bend = true,
-) {
-  const geo = new THREE.ExtrudeGeometry(wingShape(span, rootChord, tipChord, sweep, style), {
-    depth: thickness,
-    bevelEnabled: false,
-    curveSegments: 10,
-    steps: 1,
-  });
-  geo.rotateX(-Math.PI / 2);
-  geo.translate(0, -thickness / 2, 0);
-  if (bend) {
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      const x = Math.abs(pos.getX(i));
-      let dy = x * 0.012;
-      if (style === 'gull') dy = x < 1.7 ? x * 0.26 : 0.442 + (x - 1.7) * 0.018;
-      else if (style === 'swept' || style === 'delta') dy = x * 0.032;
-      pos.setY(i, pos.getY(i) + dy);
+/* ------------------------------------------------------------------ fuselage */
+
+interface Station {
+  z: number;
+  rx: number;
+  ry: number;
+  y?: number;
+}
+
+function loftBody(stations: Station[], segments = 20): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  const rings: number[][] = [];
+  const z0 = stations[0].z;
+  const z1 = stations[stations.length - 1].z;
+  for (const s of stations) {
+    const base = pos.length / 3;
+    const ring: number[] = [];
+    for (let j = 0; j < segments; j++) {
+      const a = (j / segments) * Math.PI * 2;
+      pos.push(Math.cos(a) * s.rx, Math.sin(a) * s.ry + (s.y ?? 0), s.z);
+      uv.push(j / segments, ((s.z - z0) / Math.max(0.01, z1 - z0)) * 1.6);
+      ring.push(base + j);
     }
-    geo.computeVertexNormals();
+    rings.push(ring);
   }
+  for (let i = 0; i < rings.length - 1; i++) {
+    const a = rings[i];
+    const b = rings[i + 1];
+    for (let j = 0; j < segments; j++) {
+      const j2 = (j + 1) % segments;
+      idx.push(a[j], b[j], a[j2], a[j2], b[j], b[j2]);
+    }
+  }
+  const cap = (ring: number[], z: number, y: number, v: number) => {
+    const c = pos.length / 3;
+    pos.push(0, y, z);
+    uv.push(0.5, v);
+    for (let j = 0; j < segments; j++) {
+      idx.push(c, ring[j], ring[(j + 1) % segments]);
+    }
+  };
+  const first = stations[0];
+  const last = stations[stations.length - 1];
+  cap(rings[0], first.z - 0.22, first.y ?? 0, 0);
+  cap(rings[rings.length - 1], last.z + 0.18, last.y ?? 0, 1.6);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
   return geo;
 }
 
-function wingSurfaceY(style: WingStyle, x: number): number {
-  if (style === 'gull') return x < 1.7 ? x * 0.26 : 0.442 + (x - 1.7) * 0.018;
-  if (style === 'swept' || style === 'delta') return x * 0.032;
-  return x * 0.012;
+function bodyRadiusAt(stations: Station[], z: number): { rx: number; ry: number; y: number } {
+  for (let i = 0; i < stations.length - 1; i++) {
+    const a = stations[i];
+    const b = stations[i + 1];
+    if (z >= a.z && z <= b.z) {
+      const t = (z - a.z) / Math.max(0.001, b.z - a.z);
+      return {
+        rx: a.rx + (b.rx - a.rx) * t,
+        ry: a.ry + (b.ry - a.ry) * t,
+        y: (a.y ?? 0) + ((b.y ?? 0) - (a.y ?? 0)) * t,
+      };
+    }
+  }
+  return { rx: 0.4, ry: 0.4, y: 0 };
 }
 
-function flatCircle(radius: number, color: string, opacity = 1): THREE.Mesh {
+/* ------------------------------------------------------------------ wings */
+
+interface WingCfg {
+  span: number;
+  root: number;
+  tip: number;
+  sweep: number;
+  thickness: number;
+  style: WingStyle;
+}
+
+function wingDihedral(style: WingStyle, x: number): number {
+  if (style === 'gull') return x < 1.7 ? x * 0.26 : 0.442 + (x - 1.7) * 0.02;
+  if (style === 'swept' || style === 'delta') return x * 0.03;
+  if (style === 'elliptical') return x * 0.035;
+  return x * 0.02;
+}
+
+function wingGeometry(cfg: WingCfg): THREE.BufferGeometry {
+  const S = 20;
+  const P = 14;
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  const rings: number[][] = [];
+  for (let i = 0; i <= S; i++) {
+    const t = i / S;
+    const x = t * cfg.span;
+    let chord: number;
+    if (cfg.style === 'elliptical') {
+      chord = cfg.tip + (cfg.root - cfg.tip) * Math.sqrt(Math.max(0, 1 - t * t));
+    } else {
+      chord = cfg.root + (cfg.tip - cfg.root) * t;
+    }
+    const zc = cfg.sweep * t;
+    const y0 = wingDihedral(cfg.style, x);
+    const th = cfg.thickness * (1 - 0.48 * t) * 0.5;
+    const ring: number[] = [];
+    for (let j = 0; j < P; j++) {
+      const a = (j / P) * Math.PI * 2;
+      pos.push(x, y0 + Math.sin(a) * th, zc - Math.cos(a) * chord * 0.5);
+      uv.push(t * 1.8, j / P);
+      ring.push(pos.length / 3 - 1);
+    }
+    rings.push(ring);
+  }
+  for (let i = 0; i < S; i++) {
+    const a = rings[i];
+    const b = rings[i + 1];
+    for (let j = 0; j < P; j++) {
+      const j2 = (j + 1) % P;
+      idx.push(a[j], b[j], a[j2], a[j2], b[j], b[j2]);
+    }
+  }
+  const cap = (ring: number[], x: number, y: number, z: number, u: number) => {
+    const c = pos.length / 3;
+    pos.push(x, y, z);
+    uv.push(u, 0.5);
+    for (let j = 0; j < P; j++) idx.push(c, ring[j], ring[(j + 1) % P]);
+  };
+  cap(rings[0], 0, wingDihedral(cfg.style, 0), 0, 0);
+  cap(rings[S], cfg.span, wingDihedral(cfg.style, cfg.span), cfg.sweep, 1.8);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/* ------------------------------------------------------------------ airframes */
+
+interface Airframe {
+  stations: Station[];
+  cowl?: { r: number; len: number; z: number; radial?: boolean };
+  scoop?: boolean;
+  noseIntake?: boolean;
+  sideIntakes?: boolean;
+  wing: WingCfg;
+  wingPos: { y: number; z: number };
+  tail: { span: number; root: number; tip: number; sweep: number; z: number; y: number };
+  fin: { height: number; root: number; tip: number; sweep: number; z: number; y: number; twin?: boolean; cant?: number };
+  canopy: { z: number; sx: number; sy: number; sz: number; framed: boolean };
+  prop?: { radius: number; blades: number; z: number };
+  nozzles?: { xs: number[]; z: number; r: number };
+  fences?: number[];
+}
+
+function airframe(spec: PlaneSpec): Airframe {
+  const id = spec.id;
+  const isJet = spec.model.kind === 'jet';
+  switch (id) {
+    case 'mustang':
+      return {
+        stations: [
+          { z: -3.5, rx: 0.7, ry: 0.68 },
+          { z: -3.0, rx: 0.79, ry: 0.74 },
+          { z: -2.2, rx: 0.82, ry: 0.8 },
+          { z: -1.2, rx: 0.79, ry: 0.84 },
+          { z: -0.2, rx: 0.75, ry: 0.8 },
+          { z: 1.0, rx: 0.67, ry: 0.72 },
+          { z: 2.2, rx: 0.52, ry: 0.58 },
+          { z: 3.2, rx: 0.34, ry: 0.42 },
+          { z: 4.1, rx: 0.16, ry: 0.22 },
+          { z: 4.5, rx: 0.03, ry: 0.05 },
+        ],
+        cowl: { r: 0.83, len: 1.05, z: -3.95 },
+        scoop: true,
+        wing: { span: 5.6, root: 2.95, tip: 1.2, sweep: 1.05, thickness: 0.2, style: 'straight' },
+        wingPos: { y: -0.18, z: -0.35 },
+        tail: { span: 2.25, root: 1.45, tip: 0.55, sweep: 0.45, z: 3.7, y: 0.08 },
+        fin: { height: 1.65, root: 1.75, tip: 0.55, sweep: 0.95, z: 3.55, y: 0.3 },
+        canopy: { z: -1.2, sx: 0.8, sy: 0.64, sz: 2.0, framed: false },
+        prop: { radius: 1.28, blades: 4, z: -4.55 },
+      };
+    case 'spitfire':
+      return {
+        stations: [
+          { z: -3.2, rx: 0.66, ry: 0.64 },
+          { z: -2.7, rx: 0.75, ry: 0.72 },
+          { z: -1.8, rx: 0.8, ry: 0.78 },
+          { z: -0.8, rx: 0.78, ry: 0.82 },
+          { z: 0.4, rx: 0.72, ry: 0.78 },
+          { z: 1.6, rx: 0.62, ry: 0.68 },
+          { z: 2.8, rx: 0.44, ry: 0.52 },
+          { z: 3.8, rx: 0.24, ry: 0.32 },
+          { z: 4.3, rx: 0.04, ry: 0.08 },
+        ],
+        cowl: { r: 0.77, len: 0.95, z: -3.6 },
+        wing: { span: 5.5, root: 2.9, tip: 0.42, sweep: 0.2, thickness: 0.2, style: 'elliptical' },
+        wingPos: { y: -0.16, z: -0.3 },
+        tail: { span: 2.15, root: 1.4, tip: 0.5, sweep: 0.5, z: 3.55, y: 0.08 },
+        fin: { height: 1.55, root: 1.65, tip: 0.5, sweep: 0.85, z: 3.4, y: 0.3 },
+        canopy: { z: -1.1, sx: 0.72, sy: 0.6, sz: 1.65, framed: true },
+        prop: { radius: 1.2, blades: 4, z: -4.05 },
+      };
+    case 'zero':
+      return {
+        stations: [
+          { z: -3.4, rx: 0.64, ry: 0.62 },
+          { z: -2.9, rx: 0.74, ry: 0.72 },
+          { z: -2.0, rx: 0.78, ry: 0.76 },
+          { z: -1.0, rx: 0.76, ry: 0.8 },
+          { z: 0.2, rx: 0.7, ry: 0.78 },
+          { z: 1.5, rx: 0.6, ry: 0.66 },
+          { z: 2.7, rx: 0.42, ry: 0.5 },
+          { z: 3.8, rx: 0.22, ry: 0.3 },
+          { z: 4.3, rx: 0.04, ry: 0.08 },
+        ],
+        cowl: { r: 0.93, len: 1.2, z: -3.95, radial: true },
+        wing: { span: 5.5, root: 2.75, tip: 1.05, sweep: 0.25, thickness: 0.19, style: 'straight' },
+        wingPos: { y: -0.16, z: -0.3 },
+        tail: { span: 2.2, root: 1.4, tip: 0.55, sweep: 0.45, z: 3.6, y: 0.08 },
+        fin: { height: 1.5, root: 1.7, tip: 0.55, sweep: 0.8, z: 3.45, y: 0.3 },
+        canopy: { z: -1.0, sx: 0.7, sy: 0.58, sz: 1.7, framed: true },
+        prop: { radius: 1.18, blades: 3, z: -4.55 },
+      };
+    case 'corsair':
+      return {
+        stations: [
+          { z: -3.7, rx: 0.72, ry: 0.7 },
+          { z: -3.1, rx: 0.8, ry: 0.78 },
+          { z: -2.1, rx: 0.84, ry: 0.84 },
+          { z: -1.0, rx: 0.8, ry: 0.86 },
+          { z: 0.3, rx: 0.74, ry: 0.8 },
+          { z: 1.7, rx: 0.62, ry: 0.7 },
+          { z: 3.0, rx: 0.44, ry: 0.54 },
+          { z: 4.1, rx: 0.24, ry: 0.34 },
+          { z: 4.6, rx: 0.05, ry: 0.1 },
+        ],
+        cowl: { r: 1.0, len: 1.25, z: -4.15, radial: true },
+        wing: { span: 5.75, root: 2.85, tip: 1.25, sweep: 0.4, thickness: 0.21, style: 'gull' },
+        wingPos: { y: -0.2, z: -0.35 },
+        tail: { span: 2.3, root: 1.45, tip: 0.55, sweep: 0.5, z: 3.75, y: 0.08 },
+        fin: { height: 1.6, root: 1.75, tip: 0.55, sweep: 0.85, z: 3.6, y: 0.3 },
+        canopy: { z: -1.2, sx: 0.74, sy: 0.6, sz: 1.7, framed: true },
+        prop: { radius: 1.3, blades: 4, z: -4.85 },
+      };
+    case 'sabre':
+      return {
+        stations: [
+          { z: -4.4, rx: 0.55, ry: 0.55 },
+          { z: -3.8, rx: 0.62, ry: 0.62 },
+          { z: -2.8, rx: 0.67, ry: 0.66 },
+          { z: -1.6, rx: 0.66, ry: 0.69 },
+          { z: -0.2, rx: 0.62, ry: 0.67 },
+          { z: 1.4, rx: 0.55, ry: 0.6 },
+          { z: 2.8, rx: 0.44, ry: 0.5 },
+          { z: 4.0, rx: 0.3, ry: 0.36 },
+          { z: 4.9, rx: 0.12, ry: 0.18 },
+          { z: 5.2, rx: 0.04, ry: 0.06 },
+        ],
+        noseIntake: true,
+        wing: { span: 5.2, root: 3.0, tip: 1.0, sweep: 2.2, thickness: 0.12, style: 'swept' },
+        wingPos: { y: -0.12, z: -0.5 },
+        tail: { span: 2.3, root: 1.5, tip: 0.55, sweep: 0.85, z: 4.3, y: 0.08 },
+        fin: { height: 1.75, root: 1.9, tip: 0.55, sweep: 1.15, z: 4.15, y: 0.3 },
+        canopy: { z: -1.75, sx: 0.72, sy: 0.58, sz: 2.1, framed: false },
+        nozzles: { xs: [0], z: 5.1, r: 0.38 },
+      };
+    case 'mig15':
+      return {
+        stations: [
+          { z: -4.1, rx: 0.56, ry: 0.56 },
+          { z: -3.5, rx: 0.63, ry: 0.63 },
+          { z: -2.5, rx: 0.66, ry: 0.66 },
+          { z: -1.4, rx: 0.64, ry: 0.68 },
+          { z: 0.0, rx: 0.6, ry: 0.66 },
+          { z: 1.5, rx: 0.52, ry: 0.58 },
+          { z: 2.9, rx: 0.4, ry: 0.48 },
+          { z: 4.0, rx: 0.26, ry: 0.34 },
+          { z: 4.7, rx: 0.08, ry: 0.12 },
+        ],
+        noseIntake: true,
+        wing: { span: 5.0, root: 2.9, tip: 0.95, sweep: 2.0, thickness: 0.12, style: 'swept' },
+        wingPos: { y: -0.12, z: -0.4 },
+        tail: { span: 2.2, root: 1.45, tip: 0.5, sweep: 0.75, z: 3.9, y: 0.08 },
+        fin: { height: 1.65, root: 1.8, tip: 0.55, sweep: 1.0, z: 3.8, y: 0.3 },
+        canopy: { z: -1.55, sx: 0.7, sy: 0.56, sz: 1.9, framed: true },
+        nozzles: { xs: [0], z: 4.7, r: 0.35 },
+        fences: [2.6, 3.6],
+      };
+    case 'phantom':
+      return {
+        stations: [
+          { z: -4.9, rx: 0.6, ry: 0.6 },
+          { z: -4.2, rx: 0.68, ry: 0.68 },
+          { z: -3.0, rx: 0.72, ry: 0.72 },
+          { z: -1.8, rx: 0.72, ry: 0.75 },
+          { z: -0.4, rx: 0.68, ry: 0.72 },
+          { z: 1.2, rx: 0.6, ry: 0.66 },
+          { z: 2.8, rx: 0.5, ry: 0.56 },
+          { z: 4.2, rx: 0.36, ry: 0.44 },
+          { z: 5.4, rx: 0.2, ry: 0.28 },
+          { z: 6.0, rx: 0.06, ry: 0.1 },
+        ],
+        noseIntake: true,
+        sideIntakes: true,
+        wing: { span: 5.75, root: 3.45, tip: 1.05, sweep: 2.45, thickness: 0.13, style: 'swept' },
+        wingPos: { y: -0.12, z: -0.6 },
+        tail: { span: 2.5, root: 1.65, tip: 0.55, sweep: 1.0, z: 4.8, y: 0.08 },
+        fin: { height: 1.8, root: 1.9, tip: 0.55, sweep: 1.2, z: 4.5, y: 0.3, twin: true, cant: 0.16 },
+        canopy: { z: -2.05, sx: 0.72, sy: 0.58, sz: 2.4, framed: true },
+        nozzles: { xs: [-0.52, 0.52], z: 5.9, r: 0.34 },
+      };
+    case 'raptor':
+      return {
+        stations: [
+          { z: -5.0, rx: 0.58, ry: 0.58 },
+          { z: -4.3, rx: 0.66, ry: 0.66 },
+          { z: -3.2, rx: 0.72, ry: 0.7 },
+          { z: -2.0, rx: 0.73, ry: 0.74 },
+          { z: -0.6, rx: 0.7, ry: 0.72 },
+          { z: 1.0, rx: 0.62, ry: 0.66 },
+          { z: 2.6, rx: 0.5, ry: 0.56 },
+          { z: 4.0, rx: 0.34, ry: 0.42 },
+          { z: 5.4, rx: 0.16, ry: 0.24 },
+          { z: 6.1, rx: 0.04, ry: 0.06 },
+        ],
+        noseIntake: true,
+        wing: { span: 5.2, root: 5.0, tip: 0.75, sweep: 3.3, thickness: 0.12, style: 'delta' },
+        wingPos: { y: -0.12, z: -0.7 },
+        tail: { span: 2.3, root: 1.6, tip: 0.5, sweep: 1.0, z: 4.9, y: 0.08 },
+        fin: { height: 1.7, root: 1.85, tip: 0.5, sweep: 1.15, z: 4.6, y: 0.3, twin: true, cant: 0.22 },
+        canopy: { z: -2.1, sx: 0.7, sy: 0.55, sz: 2.2, framed: false },
+        nozzles: { xs: [-0.5, 0.5], z: 6.0, r: 0.32 },
+      };
+    default:
+      return airframe({ ...spec, id: 'mustang' });
+  }
+}
+
+/* ------------------------------------------------------------------ details */
+
+function circleDecal(radius: number, color: string): THREE.Mesh {
   const m = new THREE.Mesh(
-    new THREE.CircleGeometry(radius, 18),
-    new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, side: THREE.DoubleSide }),
+    new THREE.CircleGeometry(radius, 20),
+    new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
   );
   m.rotation.x = -Math.PI / 2;
   return m;
@@ -109,31 +469,36 @@ function starShape(outer: number, inner: number) {
   return s;
 }
 
-/**
- * Procedural warbird / jet. Nose points at -Z so the model matches the flight
- * quaternion convention. Each airframe gets the silhouette cues of its real
- * counterpart: elliptical Spitfire wings, the Corsair's gull wing, the
- * Phantom's twin tails and so on.
- */
+/* ------------------------------------------------------------------ builder */
+
+let detailCache: THREE.CanvasTexture | null = null;
+
 export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): PlaneMesh {
-  const m = spec.model;
-  const isJet = m.kind === 'jet';
+  const cfg = airframe(spec);
+  const isJet = spec.model.kind === 'jet';
   const g = new THREE.Group();
   const accent = accentOverride || spec.accent;
-  const bodyMat = bodyMaterial(spec.body, isJet ? 0.45 : 0.32, isJet ? 0.36 : 0.52);
-  const accentMat = bodyMaterial(accent, 0.4, 0.4);
+  if (!detailCache) detailCache = detailTexture();
+  const detail = detailCache;
+  const bodyMat = paint(spec.body, isJet ? 0.5 : 0.35, isJet ? 0.3 : 0.42);
+  bodyMat.map = detail;
+  const wingMat = paint(spec.body, isJet ? 0.45 : 0.32, isJet ? 0.32 : 0.44);
+  wingMat.map = detail;
+  const accentMat = paint(accent, 0.35, 0.35);
   accentMat.emissive = new THREE.Color(accent);
-  accentMat.emissiveIntensity = 0.14;
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x151b22, metalness: 0.6, roughness: 0.38, flatShading: true });
-  const metalMat = new THREE.MeshStandardMaterial({ color: 0x6d7378, metalness: 0.9, roughness: 0.28, flatShading: true });
+  accentMat.emissiveIntensity = 0.1;
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x12171c, metalness: 0.55, roughness: 0.45, side: THREE.DoubleSide });
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0x8b9196, metalness: 0.95, roughness: 0.22, side: THREE.DoubleSide });
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0c2a3a,
+    color: 0x0a2432,
     metalness: 0.9,
-    roughness: 0.05,
-    transparent: true,
-    opacity: 0.8,
+    roughness: 0.04,
     clearcoat: 1,
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide,
   });
+  const panelMat = new THREE.MeshBasicMaterial({ color: 0x22282c, transparent: true, opacity: 0.35, side: THREE.DoubleSide });
 
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D = g) => {
     const mesh = new THREE.Mesh(geo, mat);
@@ -143,216 +508,300 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     return mesh;
   };
 
-  // ------------------------------------------------------------ fuselage
-  const fuseR = isJet ? 0.62 : 0.8;
-  const fuseLen = isJet ? 7.9 : 6.3;
-  const fuse = add(new THREE.CapsuleGeometry(fuseR, fuseLen, 4, 14), bodyMat);
-  fuse.rotation.x = Math.PI / 2;
-  fuse.scale.set(1, 1, isJet ? 0.9 : 0.94);
-
-  if (isJet) {
-    const nose = add(new THREE.ConeGeometry(fuseR * 0.98, 2.5, 14), bodyMat);
-    nose.rotation.x = -Math.PI / 2;
-    nose.position.z = -(fuseLen / 2 + 1.0);
-    // Side intakes
-    for (const side of [-1, 1]) {
-      const intake = add(new THREE.BoxGeometry(0.38, 0.5, 2.2), darkMat);
-      intake.position.set(side * (fuseR + 0.12), -0.02, -0.1);
-      const lip = add(new THREE.BoxGeometry(0.42, 0.54, 0.12), accentMat);
-      lip.position.set(side * (fuseR + 0.12), -0.02, -1.2);
-    }
-  } else {
-    const cowl = add(new THREE.CylinderGeometry(0.86, 0.92, 1.15, 14), bodyMat);
+  // ---------------------------------------------------------- fuselage
+  const body = add(loftBody(cfg.stations), bodyMat);
+  void body;
+  if (cfg.cowl) {
+    const cowl = add(
+      new THREE.CylinderGeometry(cfg.cowl.r * 0.96, cfg.cowl.r, cfg.cowl.len, 20),
+      bodyMat,
+    );
     cowl.rotation.x = Math.PI / 2;
-    cowl.position.z = -(fuseLen / 2 + 0.35);
-    const cowlLip = add(new THREE.TorusGeometry(0.8, 0.11, 6, 16), accentMat);
-    cowlLip.position.z = -(fuseLen / 2 + 0.95);
-  }
-
-  // ------------------------------------------------------------ wings
-  const span = m.wing === 'delta' ? 4.9 : spanFor(m.wing);
-  const rootChord = m.wing === 'delta' ? 5.1 : m.wing === 'swept' ? 3.05 : 2.75;
-  const tipChord = m.wing === 'delta' ? 0.9 : m.wing === 'swept' ? 0.95 : m.wing === 'elliptical' ? 0.45 : 1.35;
-  const sweep = m.wing === 'swept' ? 2.3 : m.wing === 'delta' ? 3.4 : 0.35;
-  const thickness = isJet ? 0.13 : 0.23;
-  const wingY = isJet ? -0.12 : -0.2;
-  const wingZ = isJet ? -0.2 : -0.35;
-  const wingGeo = wingGeometry(span, rootChord, tipChord, sweep, m.wing, thickness);
-  const wingMeshes: { L: THREE.Mesh; R: THREE.Mesh } = { L: new THREE.Mesh(), R: new THREE.Mesh() };
-  for (const side of [-1, 1]) {
-    const wing = add(wingGeo, bodyMat);
-    wing.position.set(side * 0.42, wingY, wingZ);
-    wing.scale.x = side;
-    if (side < 0) wingMeshes.L = wing;
-    else wingMeshes.R = wing;
-  }
-
-  // Tailplane
-  const stabGeo = wingGeometry(isJet ? 2.3 : 2.2, isJet ? 1.6 : 1.5, 0.6, isJet ? 0.9 : 0.5, 'straight', 0.13);
-  for (const side of [-1, 1]) {
-    const stab = add(stabGeo, bodyMat);
-    stab.position.set(side * 0.2, 0.08, isJet ? 3.45 : 3.1);
-    stab.scale.x = side;
-  }
-
-  // Fins
-  const finGeo = wingGeometry(isJet ? 1.75 : 1.55, isJet ? 1.9 : 1.7, 0.52, isJet ? 1.15 : 0.75, 'straight', 0.14, false);
-  finGeo.rotateZ(Math.PI / 2);
-  const finPositions = m.tail === 'twin' ? [-0.9, 0.9] : [0];
-  const fins: THREE.Mesh[] = [];
-  for (const x of finPositions) {
-    const fin = add(finGeo, bodyMat);
-    fin.position.set(x, isJet ? 0.32 : 0.26, isJet ? 3.25 : 2.95);
-    fin.rotation.z = m.tail === 'twin' ? x * 0.16 : 0;
-    fins.push(fin);
-  }
-
-  const holes = new THREE.Group();
-  holes.name = 'holes';
-  g.add(holes);
-  const holeMat = new THREE.MeshBasicMaterial({
-    color: 0x05080b,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -3,
-  });
-  const rimMat = new THREE.MeshBasicMaterial({
-    color: 0x9aa2a8,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    transparent: true,
-    opacity: 0.9,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-  });
-  const scorchMat = new THREE.MeshBasicMaterial({
-    color: 0x141617,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    transparent: true,
-    opacity: 0.55,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-  });
-
-  // ------------------------------------------------------------ cockpit
-  const canopyZ = isJet ? -1.55 : -1.15;
-  const canopy = add(new THREE.SphereGeometry(0.58, 14, 10), glassMat);
-  canopy.scale.set(m.canopy === 'bubble' ? 0.82 : 0.72, 0.6, m.canopy === 'bubble' ? 2.0 : 1.55);
-  canopy.position.set(0, 0.54, canopyZ);
-  const pilot = add(new THREE.SphereGeometry(0.24, 8, 8), darkMat);
-  pilot.position.set(0, 0.6, canopyZ + 0.1);
-  const visor = add(new THREE.BoxGeometry(0.3, 0.08, 0.05), metalMat);
-  visor.position.set(0, 0.63, canopyZ - 0.14);
-  if (m.canopy === 'framed') {
-    const frame = add(new THREE.BoxGeometry(0.05, 0.05, 1.5), darkMat);
-    frame.position.set(0, 0.96, canopyZ);
-    const hoop = add(new THREE.TorusGeometry(0.5, 0.035, 4, 12), darkMat);
-    hoop.rotation.y = Math.PI / 2;
-    hoop.scale.set(1, 0.7, 1);
-    hoop.position.set(0, 0.62, canopyZ + 0.55);
-  }
-
-  // ------------------------------------------------------------ markings
-  addMarkings(g, spec, m.wing, wingSurfaceY, add, flatCircle, starShape, isJet ? 0.06 : 0.1);
-
-  // Wingtip lights
-  const navLights: THREE.Mesh[] = [];
-  const tipX = span + 0.35;
-  for (const [side, color] of [
-    [-1, 0xff3b3b],
-    [1, 0x3bff7a],
-  ] as const) {
-    const light = new THREE.Mesh(
-      new THREE.SphereGeometry(0.14, 6, 6),
-      new THREE.MeshBasicMaterial({ color }),
-    );
-    light.position.set(side * tipX, wingY + wingSurfaceY(m.wing, span) + 0.04, wingZ + 0.4);
-    g.add(light);
-    navLights.push(light);
-  }
-
-  // Gun barrels
-  const barrelGeo = new THREE.CylinderGeometry(0.06, 0.06, 1.0, 6);
-  barrelGeo.rotateX(Math.PI / 2);
-  for (const side of [-1, 1]) {
-    for (const dx of isJet ? [1.7] : [2.2, 3.1]) {
-      const barrel = add(barrelGeo, darkMat);
-      const bx = side * dx;
-      barrel.position.set(bx, wingY + wingSurfaceY(m.wing, dx) - 0.02, wingZ - 1.3);
+    cowl.position.z = cfg.cowl.z;
+    const lip = add(new THREE.TorusGeometry(cfg.cowl.r * 0.92, 0.055, 6, 20), accentMat);
+    lip.position.z = cfg.cowl.z - cfg.cowl.len / 2;
+    if (cfg.cowl.radial) {
+      const face = add(new THREE.CircleGeometry(cfg.cowl.r * 0.78, 20), darkMat);
+      face.position.z = cfg.cowl.z - cfg.cowl.len / 2 - 0.01;
+      face.rotation.y = Math.PI;
     }
-  }
-
-  // ------------------------------------------------------------ propulsion
-  const glows: THREE.Mesh[] = [];
-  let prop: THREE.Object3D = new THREE.Group();
-  if (isJet) {
-    const nozzleGeo = new THREE.CylinderGeometry(0.36, 0.46, 0.75, 12, 1, true);
-    nozzleGeo.rotateX(Math.PI / 2);
-    const xs = m.engines === 2 ? [-0.52, 0.52] : [0];
-    for (const x of xs) {
-      const nozzle = add(nozzleGeo, metalMat);
-      nozzle.position.set(x, 0, fuseLen / 2 + 0.25);
-      const glow = new THREE.Mesh(
-        new THREE.CircleGeometry(0.33, 14),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(accent), transparent: true, opacity: 0.95, side: THREE.DoubleSide }),
-      );
-      glow.position.set(x, 0, fuseLen / 2 + 0.64);
-      g.add(glow);
-      glows.push(glow);
-      const flame = new THREE.Mesh(
-        new THREE.ConeGeometry(0.3, 1.8, 10, 1, true),
-        new THREE.MeshBasicMaterial({
-          color: new THREE.Color(accent),
-          transparent: true,
-          opacity: 0.35,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      );
-      flame.rotation.x = Math.PI / 2;
-      flame.position.set(x, 0, fuseLen / 2 + 1.0);
-      g.add(flame);
-      glows.push(flame);
-    }
-  } else {
-    const spinner = add(new THREE.ConeGeometry(0.33, 0.85, 12), accentMat);
-    spinner.rotation.x = -Math.PI / 2;
-    spinner.position.z = -(fuseLen / 2 + 1.35);
-    const propGroup = new THREE.Group();
-    const bladeGeo = new THREE.BoxGeometry(0.14, 2.45, 0.06);
-    for (let i = 0; i < 4; i++) {
-      const blade = new THREE.Mesh(bladeGeo, darkMat);
-      blade.rotation.z = (i * Math.PI) / 2;
-      blade.rotation.y = 0.2;
-      blade.castShadow = true;
-      propGroup.add(blade);
-    }
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.22, 8), metalMat);
-    hub.rotation.x = Math.PI / 2;
-    propGroup.add(hub);
-    const disc = new THREE.Mesh(
-      new THREE.CircleGeometry(1.28, 22),
-      new THREE.MeshBasicMaterial({ color: 0xe8f4ff, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false }),
-    );
-    propGroup.add(disc);
-    propGroup.position.z = -(fuseLen / 2 + 1.7);
-    g.add(propGroup);
-    prop = propGroup;
-  }
-
-  // Exhaust stacks for prop fighters
-  if (!isJet) {
     for (const side of [-1, 1]) {
       for (let i = 0; i < 3; i++) {
-        const stack = add(new THREE.BoxGeometry(0.15, 0.12, 0.32), metalMat);
-        stack.position.set(side * (fuseR + 0.03), 0.12 - i * 0.16, -(fuseLen / 2 - 0.7) + i * 0.4);
+        const stack = add(new THREE.BoxGeometry(0.16, 0.09, 0.28), metalMat);
+        stack.position.set(side * (cfg.cowl.r + 0.02), 0.16 - i * 0.16, cfg.cowl.z + 0.3 + i * 0.18);
       }
     }
   }
 
-  const addHole = (local: Vec3, zone: HitZone, size = 0.32) => {
+  if (cfg.noseIntake) {
+    const r = bodyRadiusAt(cfg.stations, cfg.stations[0].z).rx;
+    const ring = add(new THREE.TorusGeometry(r * 0.62, 0.05, 6, 20), metalMat);
+    ring.position.z = cfg.stations[0].z - 0.14;
+    const throat = add(new THREE.CircleGeometry(r * 0.58, 20), darkMat);
+    throat.position.z = cfg.stations[0].z - 0.15;
+    throat.rotation.y = Math.PI;
+    const splitter = add(new THREE.ConeGeometry(r * 0.24, 0.5, 10), darkMat);
+    splitter.rotation.x = -Math.PI / 2;
+    splitter.position.z = cfg.stations[0].z - 0.18;
+  }
+
+  if (cfg.sideIntakes) {
+    for (const side of [-1, 1]) {
+      const box = add(new THREE.BoxGeometry(0.34, 0.54, 2.1), darkMat);
+      box.position.set(side * 0.9, -0.02, -1.1);
+      const lip = add(new THREE.BoxGeometry(0.38, 0.58, 0.12), accentMat);
+      lip.position.set(side * 0.9, -0.02, -2.16);
+    }
+  }
+
+  if (cfg.scoop) {
+    const scoop = add(new THREE.SphereGeometry(0.42, 12, 8), bodyMat);
+    scoop.scale.set(0.72, 0.7, 2.6);
+    scoop.position.set(0, -0.66, 0.55);
+    const mouth = add(new THREE.CircleGeometry(0.24, 12), darkMat);
+    mouth.position.set(0, -0.63, -0.62);
+    mouth.rotation.y = Math.PI;
+  }
+
+  // Panel seams around the hull
+  for (const z of [-2.2, 0.2, 2.2]) {
+    const rad = bodyRadiusAt(cfg.stations, z);
+    const seam = add(new THREE.TorusGeometry(rad.rx * 1.001, 0.012, 4, 22), panelMat);
+    seam.scale.y = rad.ry / rad.rx;
+    seam.position.set(0, rad.y, z);
+  }
+
+  // ---------------------------------------------------------- wings
+  const wingGeo = wingGeometry(cfg.wing);
+  const wingL = add(wingGeo, wingMat);
+  wingL.position.set(-0.38, cfg.wingPos.y, cfg.wingPos.z);
+  wingL.scale.x = -1;
+  const wingR = add(wingGeo, wingMat);
+  wingR.position.set(0.38, cfg.wingPos.y, cfg.wingPos.z);
+
+  const wingTopY = (x: number) =>
+    cfg.wingPos.y +
+    wingDihedral(cfg.wing.style, x) +
+    cfg.wing.thickness * (1 - 0.48 * (x / cfg.wing.span)) * 0.5 +
+    0.025;
+
+  // wing panel lines
+  for (const side of [-1, 1]) {
+    for (const x of [2.0, 3.3]) {
+      if (x > cfg.wing.span - 0.4) continue;
+      const line = add(new THREE.BoxGeometry(0.018, 0.012, 0.75), panelMat);
+      line.position.set(
+        side * (x + 0.38),
+        wingTopY(x) + 0.006,
+        cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span),
+      );
+    }
+  }
+
+  // ---------------------------------------------------------- tail
+  const tailGeo = wingGeometry({ span: cfg.tail.span, root: cfg.tail.root, tip: cfg.tail.tip, sweep: cfg.tail.sweep, thickness: 0.13, style: 'straight' });
+  for (const side of [-1, 1]) {
+    const stab = add(tailGeo, wingMat);
+    stab.position.set(side * 0.18, cfg.tail.y, cfg.tail.z);
+    stab.scale.x = side;
+  }
+
+  const finGeo = wingGeometry({ span: cfg.fin.height, root: cfg.fin.root, tip: cfg.fin.tip, sweep: cfg.fin.sweep, thickness: 0.14, style: 'straight' });
+  finGeo.rotateZ(Math.PI / 2);
+  const fins: THREE.Mesh[] = [];
+  const finXs = cfg.fin.twin ? [-0.82, 0.82] : [0];
+  for (const x of finXs) {
+    const fin = add(finGeo, wingMat);
+    fin.position.set(x, cfg.fin.y, cfg.fin.z);
+    fin.rotation.z = cfg.fin.twin ? x * (cfg.fin.cant ?? 0.16) : 0;
+    fins.push(fin);
+  }
+
+  // ---------------------------------------------------------- cockpit
+  const canopy = add(new THREE.SphereGeometry(0.58, 18, 12), glassMat);
+  canopy.scale.set(cfg.canopy.sx, cfg.canopy.sy, cfg.canopy.sz);
+  canopy.position.set(0, 0.78, cfg.canopy.z);
+  const pilot = add(new THREE.SphereGeometry(0.22, 10, 10), darkMat);
+  pilot.position.set(0, 0.8, cfg.canopy.z + 0.12);
+  const visor = add(new THREE.BoxGeometry(0.28, 0.07, 0.05), metalMat);
+  visor.position.set(0, 0.83, cfg.canopy.z - 0.12);
+  if (cfg.canopy.framed) {
+    const frame = add(new THREE.BoxGeometry(0.04, 0.04, cfg.canopy.sz * 1.35), darkMat);
+    frame.position.set(0, 1.0, cfg.canopy.z);
+    const hoop = add(new THREE.TorusGeometry(0.5, 0.03, 4, 14), darkMat);
+    hoop.rotation.y = Math.PI / 2;
+    hoop.scale.set(1, 0.66, 1);
+    hoop.position.set(0, 0.82, cfg.canopy.z + 0.42);
+  }
+  const antenna = add(new THREE.BoxGeometry(0.02, 0.42, 0.02), darkMat);
+  antenna.position.set(0, 1.05, cfg.canopy.z + 1.3);
+
+  // ---------------------------------------------------------- livery
+  const decalY = (x: number) => wingTopY(x);
+  const decalZ = (x: number) => cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span);
+  if (spec.model.decal === 'stripes') {
+    for (let i = 0; i < 3; i++) {
+      const z = 1.35 + i * 0.36;
+      const rad = bodyRadiusAt(cfg.stations, z);
+      const band = add(new THREE.CylinderGeometry(rad.rx * 1.005, rad.rx * 1.005, 0.18, 18, 1, true), new THREE.MeshBasicMaterial({ color: 0xf1f2ee, side: THREE.DoubleSide }));
+      band.rotation.x = Math.PI / 2;
+      band.scale.z = rad.ry / rad.rx;
+      band.position.set(0, rad.y, z);
+    }
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 2; i++) {
+        const band = add(new THREE.BoxGeometry(0.26, 0.02, 1.25), new THREE.MeshBasicMaterial({ color: 0xf1f2ee, side: THREE.DoubleSide }));
+        band.position.set(side * (2.2 + i * 0.34 + 0.38), decalY(2.4), decalZ(2.4) + 0.1);
+      }
+    }
+  } else if (spec.model.decal === 'raf' || spec.model.decal === 'hinomaru') {
+    const raf = spec.model.decal === 'raf';
+    const radii = raf ? [0.5, 0.33, 0.16] : [0.5, 0.32];
+    const colors = raf ? ['#1b3f8f', '#e9e7df', '#c33a3a'] : ['#ece9df', '#b23a2c'];
+    for (const side of [-1, 1]) {
+      const x = 3.0;
+      radii.forEach((r, i) => {
+        const c = circleDecal(r, colors[i]);
+        c.position.set(side * (x + 0.38), decalY(x) + i * 0.004, decalZ(x) + 0.1);
+        g.add(c);
+      });
+      const rad = bodyRadiusAt(cfg.stations, 0.8);
+      radii.forEach((r, i) => {
+        const c = circleDecal(r * 0.7, colors[i]);
+        c.rotation.set(0, side * (Math.PI / 2), 0);
+        c.position.set(side * rad.rx * 1.005, 0.25, 0.8);
+        g.add(c);
+      });
+    }
+  } else if (spec.model.decal === 'star') {
+    const geo = new THREE.ShapeGeometry(starShape(0.55, 0.22));
+    const mat = new THREE.MeshBasicMaterial({ color: 0xc33a3a, side: THREE.DoubleSide });
+    for (const side of [-1, 1]) {
+      const wingStar = add(geo, mat);
+      wingStar.rotation.set(-Math.PI / 2, 0, 0);
+      wingStar.position.set(side * 3.38, decalY(3.0), decalZ(3.0) + 0.1);
+      const rad = bodyRadiusAt(cfg.stations, 1.4);
+      const sideStar = add(geo, mat);
+      sideStar.rotation.set(0, side * (Math.PI / 2), 0);
+      sideStar.position.set(side * rad.rx * 1.005, 0.2, 1.4);
+      sideStar.scale.setScalar(0.75);
+    }
+  }
+
+  if (cfg.fences) {
+    for (const side of [-1, 1]) {
+      for (const x of cfg.fences) {
+        const fence = add(new THREE.BoxGeometry(0.03, 0.16, 1.0), metalMat);
+        fence.position.set(
+          side * (x + 0.38),
+          wingTopY(x) + 0.04,
+          decalZ(x) + 0.2,
+        );
+      }
+    }
+  }
+
+  // Wingtip nav lights
+  const navLights: THREE.Mesh[] = [];
+  for (const [side, color] of [
+    [-1, 0xff3b3b],
+    [1, 0x3bff7a],
+  ] as const) {
+    const light = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), new THREE.MeshBasicMaterial({ color }));
+    light.position.set(
+      side * (cfg.wing.span + 0.1),
+      wingTopY(cfg.wing.span) + 0.04,
+      cfg.wingPos.z + cfg.wing.sweep - 0.1,
+    );
+    g.add(light);
+    navLights.push(light);
+  }
+  const pitot = add(new THREE.CylinderGeometry(0.025, 0.025, 0.9, 5), metalMat);
+  pitot.rotation.x = Math.PI / 2;
+  pitot.position.set(-(cfg.wing.span + 0.15), wingTopY(cfg.wing.span) - 0.03, cfg.wingPos.z + cfg.wing.sweep - 1.1);
+
+  // Gun barrels
+  const barrelGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.85, 6);
+  barrelGeo.rotateX(Math.PI / 2);
+  const gunXs = isJet ? [1.6] : [2.25, 3.1];
+  for (const side of [-1, 1]) {
+    for (const x of gunXs) {
+      if (x > cfg.wing.span - 0.3) continue;
+      const barrel = add(barrelGeo, darkMat);
+      barrel.position.set(
+        side * (x + 0.38),
+        wingTopY(x) - 0.02,
+        cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span) - 1.1,
+      );
+    }
+  }
+
+  // ---------------------------------------------------------- propulsion
+  const glows: THREE.Mesh[] = [];
+  let prop: THREE.Object3D = new THREE.Group();
+  if (cfg.prop) {
+    const spinner = add(new THREE.ConeGeometry(cfg.cowl ? 0.28 : 0.3, 0.85, 14), accentMat);
+    spinner.rotation.x = -Math.PI / 2;
+    spinner.position.z = cfg.prop.z + 0.32;
+    const propGroup = new THREE.Group();
+    const bladeShape = new THREE.Shape();
+    bladeShape.moveTo(0, 0);
+    bladeShape.quadraticCurveTo(0.17, 1.1, 0.075, 2.45);
+    bladeShape.lineTo(-0.055, 2.45);
+    bladeShape.quadraticCurveTo(-0.13, 1.1, 0, 0);
+    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.055, bevelEnabled: false, curveSegments: 6 });
+    bladeGeo.scale(1, cfg.prop.radius / 2.45, 1);
+    for (let i = 0; i < cfg.prop.blades; i++) {
+      const blade = new THREE.Mesh(bladeGeo, darkMat);
+      blade.castShadow = true;
+      blade.rotation.y = 0.28;
+      blade.rotation.z = (i * Math.PI * 2) / cfg.prop.blades;
+      propGroup.add(blade);
+    }
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.2, 10), metalMat);
+    hub.rotation.x = Math.PI / 2;
+    propGroup.add(hub);
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(cfg.prop.radius, 24),
+      new THREE.MeshBasicMaterial({ color: 0xe8f4ff, transparent: true, opacity: 0.055, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    propGroup.add(disc);
+    propGroup.position.z = cfg.prop.z;
+    g.add(propGroup);
+    prop = propGroup;
+  } else if (cfg.nozzles) {
+    const nozzleGeo = new THREE.CylinderGeometry(cfg.nozzles.r * 0.86, cfg.nozzles.r, 0.75, 14, 1, true);
+    nozzleGeo.rotateX(Math.PI / 2);
+    for (const x of cfg.nozzles.xs) {
+      const nozzle = add(nozzleGeo, metalMat);
+      nozzle.position.set(x, 0, cfg.nozzles.z);
+      const glow = new THREE.Mesh(
+        new THREE.CircleGeometry(cfg.nozzles.r * 0.72, 16),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(accent), transparent: true, opacity: 0.95, side: THREE.DoubleSide }),
+      );
+      glow.position.set(x, 0, cfg.nozzles.z + 0.38);
+      g.add(glow);
+      glows.push(glow);
+      const flame = new THREE.Mesh(
+        new THREE.ConeGeometry(cfg.nozzles.r * 0.55, 1.7, 12, 1, true),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(accent), transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }),
+      );
+      flame.rotation.x = Math.PI / 2;
+      flame.position.set(x, 0, cfg.nozzles.z + 0.9);
+      g.add(flame);
+      glows.push(flame);
+    }
+  }
+
+  // ---------------------------------------------------------- damage geometry
+  const holes = new THREE.Group();
+  holes.name = 'holes';
+  g.add(holes);
+  const holeMat = new THREE.MeshBasicMaterial({ color: 0x05080b, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
+  const rimMat = new THREE.MeshBasicMaterial({ color: 0x9aa2a8, side: THREE.DoubleSide, depthWrite: false, transparent: true, opacity: 0.9, polygonOffset: true, polygonOffsetFactor: -2 });
+  const scorchMat = new THREE.MeshBasicMaterial({ color: 0x141617, side: THREE.DoubleSide, depthWrite: false, transparent: true, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -1 });
+
+  const addHole = (local: Vec3, zone: HitZone, size = 0.3) => {
     if (holes.children.length >= 120) return;
     const meta = { zone, side: local[0] < 0 ? 'L' : 'R' };
     let n: Vec3;
@@ -395,8 +844,8 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   };
 
   const applySystems = (sys: Systems) => {
-    wingMeshes.L.visible = sys.wingL < 3;
-    wingMeshes.R.visible = sys.wingR < 3;
+    wingL.visible = sys.wingL < 3;
+    wingR.visible = sys.wingR < 3;
     for (const f of fins) f.visible = sys.tail < 3;
     const deadEngine = sys.engine >= 3;
     prop.visible = !deadEngine;
@@ -412,8 +861,8 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   };
 
   const resetDamage = () => {
-    wingMeshes.L.visible = true;
-    wingMeshes.R.visible = true;
+    wingL.visible = true;
+    wingR.visible = true;
     for (const f of fins) f.visible = true;
     prop.visible = true;
     for (const gl of glows) gl.visible = true;
@@ -424,7 +873,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     holes.clear();
   };
 
-  g.scale.setScalar(m.scale);
+  g.scale.setScalar(spec.model.scale);
   return {
     group: g,
     prop,
@@ -432,96 +881,15 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     navLights,
     jet: isJet,
     holes,
-    wingL: wingMeshes.L,
-    wingR: wingMeshes.R,
+    wingL,
+    wingR,
     addHole,
     applySystems,
     resetDamage,
   };
 }
 
-function spanFor(style: WingStyle): number {
-  switch (style) {
-    case 'elliptical':
-      return 5.35;
-    case 'gull':
-      return 5.6;
-    case 'swept':
-      return 5.1;
-    default:
-      return 5.45;
-  }
-}
-
-function addMarkings(
-  g: THREE.Group,
-  spec: PlaneSpec,
-  wing: WingStyle,
-  surfaceY: (style: WingStyle, x: number) => number,
-  add: (geo: THREE.BufferGeometry, mat: THREE.Material) => THREE.Mesh,
-  circle: (r: number, color: string) => THREE.Mesh,
-  star: (o: number, i: number) => THREE.Shape,
-  scale: number,
-) {
-  const decal = spec.model.decal;
-  if (decal === 'none') return;
-  const wingY = spec.model.kind === 'jet' ? -0.12 : -0.2;
-  const decalY = (x: number) => wingY + surfaceY(wing, x) + 0.09;
-
-  if (decal === 'stripes') {
-    // Invasion-style bands around the rear fuselage
-    for (let i = 0; i < 3; i++) {
-      const geo = new THREE.CylinderGeometry(0.84, 0.84, 0.3, 14, 1, true);
-      geo.rotateX(Math.PI / 2);
-      const band = add(geo, new THREE.MeshBasicMaterial({ color: 0xf1f2ee, side: THREE.DoubleSide }));
-      band.position.z = 1.45 + i * 0.42;
-    }
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < 2; i++) {
-        const band = add(new THREE.BoxGeometry(0.3, 0.035, 1.55), new THREE.MeshBasicMaterial({ color: 0xf1f2ee }));
-        band.position.set(side * (2.05 + i * 0.42), decalY(2.3), 0.05);
-      }
-    }
-  }
-
-  if (decal === 'raf' || decal === 'hinomaru') {
-    const raf = decal === 'raf';
-    const radii = raf ? [0.55, 0.36, 0.18] : [0.55, 0.36];
-    const colors = raf ? ['#1b3f8f', '#e9e7df', '#c33a3a'] : ['#ece9df', '#b23a2c'];
-    for (const side of [-1, 1]) {
-      const x = side * 3.05;
-      radii.forEach((r, i) => {
-        const c = circle(r, colors[i]);
-        c.position.set(x, decalY(3.05) + i * 0.004, -0.1);
-        g.add(c);
-      });
-      // Fuselage roundel
-      radii.forEach((r, i) => {
-        const c = circle(r * 0.7, colors[i]);
-        c.rotation.set(0, side * (Math.PI / 2), 0);
-        c.position.set(side * 0.795, 0.32, 0.9);
-        g.add(c);
-      });
-    }
-  }
-
-  if (decal === 'star') {
-    const geo = new THREE.ShapeGeometry(star(0.6, 0.24));
-    const mat = new THREE.MeshBasicMaterial({ color: 0xc33a3a, side: THREE.DoubleSide });
-    for (const side of [-1, 1]) {
-      const wingStar = add(geo, mat);
-      wingStar.rotation.set(-Math.PI / 2, 0, 0);
-      wingStar.position.set(side * 3.0, decalY(3.0), 0.1);
-      const sideStar = add(geo, mat);
-      sideStar.rotation.set(0, side * (Math.PI / 2), 0);
-      sideStar.position.set(side * 0.79, 0.2, 1.5);
-      sideStar.scale.setScalar(0.8);
-    }
-  }
-  void scale;
-}
-
-// ---------------------------------------------------------------- name tags
+/* ------------------------------------------------------------------ name tags */
 
 export class NameTag {
   sprite: THREE.Sprite;

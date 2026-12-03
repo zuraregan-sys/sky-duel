@@ -879,17 +879,17 @@ export class Game {
     const ratio = clamp(this.speed / spec.speed, 0.02, 1.5);
     const stallSpeed = Math.max(30, spec.speed * spec.stall);
     const rawStall = clamp(1 - this.speed / stallSpeed, 0, 1);
-    if (rawStall > 0.18) this.stallHoldUntil = now + 950;
-    const hold = clamp((this.stallHoldUntil - now) / 950, 0, 1);
-    const stall = Math.max(rawStall, hold * 0.55);
+    if (rawStall > 0.3) this.stallHoldUntil = now + 500;
+    const hold = clamp((this.stallHoldUntil - now) / 500, 0, 1);
+    const stall = Math.max(rawStall, hold * 0.3);
     this.stallAmount = stall;
 
     // Lift collapse: the nose wanders down and buffets.
     if (stall > 0.01) {
       // Smooth stall buffet: a slow aerodynamic wander, never per-frame noise.
-      const buffet = Math.sin(now * 0.019) * stall * 0.22;
-      const buffetZ = Math.cos(now * 0.013 + 1.6) * stall * 0.16;
-      desired = norm([desired[0] + buffet, desired[1] - stall * 1.5, desired[2] + buffetZ]);
+      const buffet = Math.sin(now * 0.016) * stall * 0.12;
+      const buffetZ = Math.cos(now * 0.011 + 1.6) * stall * 0.08;
+      desired = norm([desired[0] + buffet, desired[1] - stall * 0.7, desired[2] + buffetZ]);
     }
     if (this.pos[1] > 2100) desired = norm([desired[0], Math.min(desired[1], -0.05), desired[2]]);
 
@@ -902,7 +902,7 @@ export class Game {
     // Low speed = tighter turn (same lift, smaller radius); high speed stiffens up.
     // Damage and stall cut the available rate.
     const lowSpeedBoost = clamp(1.78 - 0.92 * ratio, 0.45, 1.78);
-    const omega = spec.turn * lowSpeedBoost * control * this.stick * (1 - stall * 0.82);
+    const omega = spec.turn * lowSpeedBoost * control * this.stick * (1 - stall * 0.4);
     const prevForward = forward;
     const step = Math.min(omega * dt, err);
     this.q = qRotateTowards(this.q, qLookDir(desired, 0), step);
@@ -911,7 +911,7 @@ export class Game {
     // G loading and turn-induced drag bleed energy.
     const omegaUsed = step / Math.max(dt, 1e-4);
     this.gForce += (1 + (omegaUsed * this.speed) / 9.81 - this.gForce) * Math.min(1, dt * 4);
-    const induced = 8.5 * Math.pow(omegaUsed / Math.max(0.35, spec.turn), 2);
+    const induced = 4.0 * Math.pow(omegaUsed / Math.max(0.35, spec.turn), 2);
 
     const turnVec = cross(prevForward, fwd);
     const bankTarget = clamp(turnVec[1] * 34 * stability, -1.25, 1.25);
@@ -921,7 +921,8 @@ export class Game {
     // which is what makes it useful for dodging incoming fire.
     const rollInput = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
     if (rollInput !== 0) {
-      this.roll += rollInput * 2.9 * dt;
+      // D = roll right (negative local Z rotation), A = roll left.
+      this.roll -= rollInput * 2.9 * dt;
       this.vel = add(this.vel, scale(qRight(this.q), rollInput * 26 * dt));
     } else {
       let diff = this.bank - this.roll;
@@ -952,10 +953,10 @@ export class Game {
     const targetVel = scale(fwd, this.speed);
     this.vel = lerpVec(this.vel, targetVel, 1 - Math.exp(-dt * 3));
     this.pos = add(this.pos, scale(this.vel, dt));
-    this.pos[1] -= stall * stall * 32 * dt;
+    this.pos[1] -= stall * stall * 14 * dt;
 
     // Stall horn; the camera applies a smooth buffet, not per-frame noise.
-    this.sound.setStall(stall > 0.22);
+    this.sound.setStall(stall > 0.32);
 
     if (worstSystem(this.systems) > 0 && now - this.lastSmokeAt > 110) {
       this.lastSmokeAt = now;
@@ -1198,9 +1199,9 @@ export class Game {
         cam.position.z += Math.cos(this.shakePhase * 0.93) * amp * 0.5;
         this.shake *= Math.exp(-dt * 4.5);
       }
-      if (this.stallAmount > 0.08) {
-        this.buffetPhase += dt * (26 + this.stallAmount * 22);
-        const amp = this.stallAmount * 0.09;
+      if (this.stallAmount > 0.18) {
+        this.buffetPhase += dt * (22 + this.stallAmount * 18);
+        const amp = this.stallAmount * 0.05;
         cam.position.x += Math.sin(this.buffetPhase) * amp;
         cam.position.y += Math.cos(this.buffetPhase * 1.27) * amp;
       }

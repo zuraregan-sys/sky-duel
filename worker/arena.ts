@@ -304,6 +304,14 @@ export class Arena {
       this.sockets.delete(existing);
       this.players.delete(id);
     }
+    const humans = [...this.players.values()].filter((p) => !p.bot).length;
+    if (humans >= MAX_PLAYERS) {
+      this.send(ws, { t: 'notice', text: 'Arena is full. Try again shortly.' });
+      try {
+        ws.close(4003, 'arena full');
+      } catch {}
+      return;
+    }
     const name = sanitizeName(m.name);
     const prof = await this.loadProfile(id, name, String(m.plane || 'falcon'));
     const now = Date.now();

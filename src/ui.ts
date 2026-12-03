@@ -109,7 +109,7 @@ export class UI {
         <div><span>LEVEL</span><b data-el="menu-level">1</b></div>
         <div><span>CREDITS</span><b data-el="menu-money">$0</b></div>
         <div><span>KILLS</span><b data-el="menu-kills">0</b></div>
-        <div><span>PILOTS ONLINE</span><b data-el="menu-online">—</b></div>
+        <div><span>AIRCRAFT</span><b>8</b></div>
       </div>
     </div>
     <div class="controls">
@@ -262,7 +262,8 @@ export class UI {
   }
 
   setOnline(n: number) {
-    this.el['menu-online'].textContent = String(n);
+    const el = this.el['menu-online'];
+    if (el) el.textContent = String(n);
   }
 
   renderProfile(profile: Profile | null) {

@@ -129,6 +129,8 @@ async function main() {
   const you2 = await A.wait((m) => m.t === 'you' && m.you.xp >= 600);
   const lvl = levelOf(you2.you.xp);
   check('second kill reaches level 2', lvl === 2, `xp=${you2.you.xp} level=${lvl}`);
+  const levelup = await A.wait((m) => m.t === 'levelup' && m.level === 2);
+  check('level-up event unlocks Hornet', levelup.unlocked.includes('hornet'), JSON.stringify(levelup.unlocked));
 
   at('purchase');
   A.send({ t: 'buy', plane: 'hornet' });

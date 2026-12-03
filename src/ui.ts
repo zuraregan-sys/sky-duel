@@ -200,11 +200,10 @@ export class UI {
   </div>
   <canvas class="reticle-canvas" data-el="reticle" aria-hidden="true"></canvas>
   <div class="crosshair" data-el="crosshair" id="crosshair">
-    <svg viewBox="0 0 120 120" width="120" height="120">
-      <circle cx="60" cy="60" r="30" fill="none" stroke="rgba(94,224,255,0.55)" stroke-width="1.5"/>
-      <path d="M60 14 v18 M60 88 v18 M14 60 h18 M88 60 h18" stroke="rgba(94,224,255,0.9)" stroke-width="2.2"/>
-      <circle cx="60" cy="60" r="2.4" fill="#5ee0ff"/>
-      <path class="lead" d="M60 40 a20 20 0 0 1 0 40" fill="none" stroke="rgba(255,209,102,0.35)" stroke-width="1.2"/>
+    <svg viewBox="0 0 80 80" width="80" height="80">
+      <circle cx="40" cy="40" r="13" fill="none" stroke="rgba(94,224,255,0.42)" stroke-width="1"/>
+      <path d="M40 8 v5 M40 67 v5 M8 40 h5 M67 40 h5" stroke="rgba(94,224,255,0.55)" stroke-width="1.1"/>
+      <circle cx="40" cy="40" r="1.8" fill="rgba(94,224,255,0.8)"/>
     </svg>
     <div class="hitmark" data-el="hitmark"></div>
   </div>

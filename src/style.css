@@ -1218,11 +1218,12 @@ kbd {
   position: absolute;
   top: 0;
   left: 0;
-  width: 120px;
-  height: 120px;
+  width: 80px;
+  height: 80px;
   pointer-events: none;
   z-index: 6;
   will-change: transform;
+  opacity: 0.85;
 }
 
 .crosshair svg {

@@ -11,8 +11,10 @@ import {
   clamp,
   cross,
   dist,
+  dot,
   norm,
   qAxis,
+  qConj,
   qForward,
   qLookDir,
   qMul,
@@ -25,11 +27,22 @@ import {
   type Quat,
   type Vec3,
 } from '../shared/math';
+import {
+  classifyHit,
+  controlFactor,
+  emptySystems,
+  engineFactor,
+  stabilityFactor,
+  systemsLabel,
+  worstSystem,
+  type HitZone,
+  type Systems,
+} from '../shared/damage';
 
 const MAX_AMMO = 260;
 const RELOAD_MS = 3300;
 const RESPAWN_MS = 4200;
-const HIT_RADIUS = 8.5;
+const HIT_RADIUS = 10.5;
 const WORLD_SOFT_LIMIT = 6100;
 
 interface RemoteSample {
@@ -54,6 +67,8 @@ interface Remote {
   hp: number;
   maxHp: number;
   alive: boolean;
+  systems: Systems;
+  lastSmoke: number;
 }
 
 interface Bullet {
@@ -90,6 +105,12 @@ function radialTexture(inner: string, mid: string, outer: string): THREE.Texture
   return tex;
 }
 
+function closestOnSegment(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3): THREE.Vector3 {
+  const ab = new THREE.Vector3().subVectors(b, a);
+  const t = clamp(new THREE.Vector3().subVectors(c, a).dot(ab) / Math.max(1e-6, ab.lengthSq()), 0, 1);
+  return a.clone().addScaledVector(ab, t);
+}
+
 function segmentSphere(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, radius: number): boolean {
   const abx = b.x - a.x;
   const aby = b.y - a.y;
@@ -120,13 +141,14 @@ export class Game {
   private reconnecting = false;
 
   // local aircraft
-  private myPlane = 'falcon';
+  private myPlane = 'mustang';
   private pos: Vec3 = [0, 520, 0];
   private q: Quat = qLookDir([0, 0, -1]);
   private visualQ: Quat = this.q;
   private vel: Vec3 = [0, 0, -120];
   private speed = 120;
   private throttle = 0.75;
+  private throttleTarget = 0.75;
   private bank = 0;
   private hp = 100;
   private maxHp = 100;
@@ -137,6 +159,14 @@ export class Game {
   private nextShot = 0;
   private shake = 0;
   private crashAt = 0;
+  private systems: Systems = emptySystems();
+  private stallAmount = 0;
+  private stallHoldUntil = 0;
+  private stick = 0;
+  private gForce = 1;
+  private lastLocalHitAt = 0;
+  private lastSmokeAt = 0;
+  private lastAlarmAt = 0;
 
   // mode
   private mode: 'menu' | 'playing' | 'dead' = 'menu';
@@ -230,8 +260,8 @@ export class Game {
       name: this.myName,
       xp: 0,
       money: 500,
-      owned: ['falcon'],
-      plane: 'falcon',
+      owned: ['mustang'],
+      plane: 'mustang',
       kills: 0,
       deaths: 0,
     };
@@ -263,7 +293,7 @@ export class Game {
 
   private setupNet() {
     this.net.onOpen = () => {
-      const plane = this.profile?.plane || 'falcon';
+      const plane = this.profile?.plane || 'mustang';
       this.net.send({ t: 'hello', id: this.myId, name: this.myName, plane });
     };
     this.net.onMessage = (m) => this.onServer(m);
@@ -417,11 +447,34 @@ export class Game {
           this.hp = m.hp;
           this.ui.damageFlash();
           this.sound.hurt();
-          this.shake = Math.min(1.6, this.shake + 0.5);
+          this.shake = Math.min(1.8, this.shake + (m.zone === 'engine' ? 0.9 : 0.5));
+          if (m.zone === 'wing') this.ui.alert('WING HIT — STABILITY LOSS');
+          else if (m.zone === 'engine') this.ui.alert('ENGINE HIT — POWER LOSS');
+          else if (m.zone === 'tail') this.ui.alert('TAIL HIT — CONTROL LOSS');
         } else if (m.by === this.myId) {
-          this.ui.hitMarker();
+          if (performance.now() - this.lastLocalHitAt > 260) {
+            this.ui.hitMarker();
+            this.sound.hit();
+          }
+          if (m.zone === 'pilot') this.ui.toast('COCKPIT HIT', 'Instant kill — +300 XP  +$220', 'good');
         }
         break;
+      case 'sys': {
+        if (m.id === this.myId) {
+          this.systems = m.sys;
+          this.ui.setSystems(m.sys);
+          const worst = worstSystem(m.sys);
+          if (worst >= 2 && performance.now() - this.lastAlarmAt > 1500) {
+            this.lastAlarmAt = performance.now();
+            this.sound.alarm();
+          }
+          if (worst >= 3) this.ui.alert('CRITICAL SYSTEM DAMAGE');
+        } else {
+          const r = this.remotes.get(m.id);
+          if (r) r.systems = m.sys;
+        }
+        break;
+      }
       case 'kill':
         this.onKill(m);
         break;
@@ -473,6 +526,7 @@ export class Game {
     this.vel = scale(qForward(this.q), spec.speed * 0.7);
     this.speed = spec.speed * 0.7;
     this.throttle = 0.75;
+    this.throttleTarget = 0.75;
     this.bank = 0;
     this.hp = spec.hp;
     this.maxHp = spec.hp;
@@ -481,6 +535,11 @@ export class Game {
     this.reloading = false;
     this.nextShot = 0;
     this.shake = 0;
+    this.stick = 0;
+    this.stallAmount = 0;
+    this.stallHoldUntil = 0;
+    this.gForce = 1;
+    this.systems = emptySystems();
     this.aim = qForward(this.q);
     this.respawnAtMs = 0;
     this.deathPos = [...this.pos] as Vec3;
@@ -488,6 +547,10 @@ export class Game {
     this.ownMesh!.group.visible = true;
     this.applyOwnTransform();
     if (this.demoMesh) this.demoMesh.group.visible = false;
+    this.ui.setSystems(this.systems);
+    this.ui.setStall(0);
+    this.ui.updateG(1);
+    this.sound.setStall(false);
 
     const camOff = qRotate(this.visualQ, [0, 3.7, 14.5]);
     this.camPos.set(...add(this.pos, camOff));
@@ -509,12 +572,17 @@ export class Game {
     this.vel = scale(qForward(this.q), 120);
     this.speed = 120;
     this.throttle = 0.75;
+    this.throttleTarget = 0.75;
     this.hp = hp;
     this.bank = 0;
     this.aim = qForward(this.q);
     this.ammo = MAX_AMMO;
     this.reloading = false;
     this.crashAt = 0;
+    this.systems = emptySystems();
+    this.stallAmount = 0;
+    this.stallHoldUntil = 0;
+    this.gForce = 1;
     this.deathPos = [...this.pos] as Vec3;
     this.ensureOwnMesh();
     this.ownMesh!.group.visible = true;
@@ -524,11 +592,15 @@ export class Game {
     this.camLook.set(look[0], look[1], look[2]);
     const up = qUp(this.visualQ);
     this.camUp.set(up[0], up[1], up[2]);
+    this.ui.setSystems(this.systems);
+    this.ui.setStall(0);
+    this.ui.updateG(1);
+    this.sound.setStall(false);
     this.ui.hideDeath();
     this.ui.showHud();
   }
 
-  private die(killerName: string, reason: string) {
+  private die(killerName: string, reason: string, detail = '') {
     if (this.mode === 'dead') return;
     this.mode = 'dead';
     this.alive = false;
@@ -538,8 +610,10 @@ export class Game {
     this.respawnAtMs = performance.now() + RESPAWN_MS;
     this.lastRespawnReq = 0;
     if (this.ownMesh) this.ownMesh.group.visible = false;
-    this.ui.showDeath(killerName, planeOf(this.myPlane).name);
+    this.ui.showDeath(killerName, planeOf(this.myPlane).name, detail);
     this.ui.setCrosshairMsg(null);
+    this.ui.setStall(0);
+    this.sound.setStall(false);
     this.ui.updateRespawn(RESPAWN_MS / 1000);
     this.sound.explosion(0.9);
     this.explode(this.pos, 1.2);
@@ -603,6 +677,8 @@ export class Game {
       hp: spec.hp,
       maxHp: spec.hp,
       alive: false,
+      systems: emptySystems(),
+      lastSmoke: 0,
     };
     this.remotes.set(id, r);
     return r;
@@ -646,7 +722,7 @@ export class Game {
       let r = this.remotes.get(id);
       if (!r) {
         const entry = roster.find((x) => x.id === id);
-        r = this.createRemote(id, entry?.name || 'PILOT', entry?.bot || false, entry?.plane || 'falcon');
+        r = this.createRemote(id, entry?.name || 'PILOT', entry?.bot || false, entry?.plane || 'mustang');
       }
       r.samples.push({ t: m.now, p: [x, y, z], q: [qx, qy, qz, qw], s: spd, hp, alive: !!alive });
       if (r.samples.length > 16) r.samples.shift();
@@ -662,11 +738,12 @@ export class Game {
 
   private onKill(m: Extract<ServerMsg, { t: 'kill' }>) {
     const feedName = (name: string, mine: boolean) => `<b class="${mine ? 'me' : ''}">${name.toUpperCase()}</b>`;
+    const pilotKill = m.reason === 'pilot';
     if (m.killer) {
       const youKilled = m.killer === this.myId;
       const youDied = m.victim === this.myId;
       this.ui.killfeed(
-        `${feedName(m.killerName, youKilled)} <span class="kf-icon">✈</span> ${feedName(m.victimName, youDied)}`,
+        `${feedName(m.killerName, youKilled)} <span class="kf-icon">${pilotKill ? '⌖' : '✈'}</span> ${feedName(m.victimName, youDied)}${pilotKill ? ' <span class="kf-sys">PILOT</span>' : ''}`,
         youKilled ? 'you' : youDied ? 'death' : 'normal',
       );
     } else {
@@ -684,18 +761,26 @@ export class Game {
     }
     if (m.killer === this.myId) {
       this.ui.hitMarker(true);
-      this.ui.toast('ENEMY DOWN', '+300 XP   +$220', 'good');
-      this.ui.alert('KILL +300 XP  +$220');
+      this.ui.toast(pilotKill ? 'PILOT KILL' : 'ENEMY DOWN', '+300 XP   +$220', 'good');
+      this.ui.alert(pilotKill ? 'PILOT KILL +300 XP  +$220' : 'KILL +300 XP  +$220');
     }
     if (m.victim === this.myId && this.mode !== 'dead') {
-      this.die(m.killerName || 'THE SEA', m.reason);
+      const detail =
+        m.reason === 'pilot'
+          ? 'COCKPIT HIT'
+          : m.reason === 'crash'
+            ? 'IMPACT WITH THE SEA'
+            : m.zone && m.zone !== 'fuselage'
+              ? `${systemsLabel(m.zone).toUpperCase()} DAMAGE`
+              : 'AIRFRAME DESTROYED';
+      this.die(m.killerName || 'THE SEA', m.reason, detail);
     }
   }
 
   private onEnemyShot(id: string, p: Vec3, d: Vec3, speed: number) {
     const from = new THREE.Vector3(p[0], p[1], p[2]);
     const dir = new THREE.Vector3(d[0], d[1], d[2]);
-    const spec = planeOf(this.remotes.get(id)?.plane || 'falcon');
+    const spec = planeOf(this.remotes.get(id)?.plane || 'mustang');
     this.spawnBulletMesh(from, dir.multiplyScalar(spec.bulletSpeed + Math.max(0, speed * 0.4)), false, 0);
   }
 
@@ -717,47 +802,91 @@ export class Game {
     const spec = planeOf(this.myPlane);
     if (!this.alive) return;
 
+    // Throttle lever spools up rather than teleporting.
     const tIn = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    this.throttle = clamp(this.throttle + tIn * dt * 0.9, 0.05, 1);
+    this.throttleTarget = clamp(this.throttleTarget + tIn * dt * 0.8, 0.05, 1);
+    this.throttle += (this.throttleTarget - this.throttle) * Math.min(1, dt * 3.2);
 
     if (this.reloading && now >= this.reloadEnd) {
       this.reloading = false;
       this.ammo = MAX_AMMO;
     }
 
+    const engineP = engineFactor(this.systems);
+    const control = controlFactor(this.systems);
+    const stability = stabilityFactor(this.systems);
+
     const raw = this.aimDirection();
-    const smooth = 1 - Math.exp(-dt * 16);
-    this.aim = norm(lerpVec(this.aim, raw, smooth));
+    this.aim = norm(lerpVec(this.aim, raw, 1 - Math.exp(-dt * 7)));
 
     let desired = this.aim;
-    const stall = clamp(1 - this.speed / (spec.speed * 0.4), 0, 1);
-    if (stall > 0.02) {
-      desired = norm([desired[0], desired[1] - stall * 1.35, desired[2]]);
-    }
-    if (this.pos[1] > 2100) {
-      desired = norm([desired[0], Math.min(desired[1], -0.05), desired[2]]);
-    }
-
-    const control = 0.45 + 0.55 * clamp(this.speed / (spec.speed * 0.72), 0.35, 1.1);
-    const turnRate = spec.turn * control * (1 - stall * 0.55);
-    const prevForward = qForward(this.q);
-    this.q = qRotateTowards(this.q, qLookDir(desired, 0), turnRate * dt);
     const forward = qForward(this.q);
+    const ratio = clamp(this.speed / spec.speed, 0.02, 1.5);
+    const stallSpeed = Math.max(30, spec.speed * spec.stall);
+    const rawStall = clamp(1 - this.speed / stallSpeed, 0, 1);
+    if (rawStall > 0.18) this.stallHoldUntil = now + 950;
+    const hold = clamp((this.stallHoldUntil - now) / 950, 0, 1);
+    const stall = Math.max(rawStall, hold * 0.55);
+    this.stallAmount = stall;
 
-    const turnVec = cross(prevForward, forward);
-    const bankTarget = clamp(turnVec[1] * 30, -1.2, 1.2);
-    this.bank += (bankTarget - this.bank) * Math.min(1, dt * 4.2);
-    this.visualQ = qMul(this.q, qAxis([0, 0, 1], this.bank));
+    // Lift collapse: the nose wanders down and buffets.
+    if (stall > 0.01) {
+      const buffet = (Math.random() - 0.5) * stall * 0.45;
+      desired = norm([desired[0] + buffet, desired[1] - stall * 1.5, desired[2] + buffet]);
+    }
+    if (this.pos[1] > 2100) desired = norm([desired[0], Math.min(desired[1], -0.05), desired[2]]);
 
-    const thrust = spec.accel * (0.1 + 0.9 * this.throttle);
-    const drag = spec.accel * 0.52 * Math.pow(this.speed / spec.speed, 2) + 5;
-    const gravity = -9.81 * forward[1] * 1.6;
-    this.speed = clamp(this.speed + (thrust - drag + gravity) * dt, 8, spec.speed * 1.3);
+    // How far the stick is pushed. Small cursor offsets give gentle turns,
+    // full deflection gives the maximum rate, and the rate builds up.
+    const err = Math.acos(clamp(dot(forward, desired), -1, 1));
+    const stickTarget = clamp(err / 0.4, 0, 1);
+    this.stick += (stickTarget - this.stick) * Math.min(1, dt * 6);
 
-    const targetVel = scale(forward, this.speed);
-    this.vel = lerpVec(this.vel, targetVel, 1 - Math.exp(-dt * 6));
+    // Low speed = tighter turn (same lift, smaller radius); high speed stiffens up.
+    // Damage and stall cut the available rate.
+    const lowSpeedBoost = clamp(1.78 - 0.92 * ratio, 0.45, 1.78);
+    const omega = spec.turn * lowSpeedBoost * control * this.stick * (1 - stall * 0.82);
+    const prevForward = forward;
+    const step = Math.min(omega * dt, err);
+    this.q = qRotateTowards(this.q, qLookDir(desired, 0), step);
+    const fwd = qForward(this.q);
+
+    // G loading and turn-induced drag bleed energy.
+    const omegaUsed = step / Math.max(dt, 1e-4);
+    this.gForce += (1 + (omegaUsed * this.speed) / 9.81 - this.gForce) * Math.min(1, dt * 4);
+    const induced = 8.5 * Math.pow(omegaUsed / Math.max(0.35, spec.turn), 2);
+
+    const turnVec = cross(prevForward, fwd);
+    const buffeting = (1 - stability) * (Math.random() - 0.5) * 0.8;
+    const bankTarget = clamp(turnVec[1] * 34 * stability + buffeting, -1.3, 1.3);
+    this.bank += (bankTarget - this.bank) * Math.min(1, dt * 3.4);
+    this.visualQ = qMul(this.q, qAxis([0, 0, 1], this.bank + (this.systems.wingL - this.systems.wingR) * 0.05));
+
+    const thrust = spec.accel * engineP * (0.05 + 0.95 * this.throttle);
+    const drag = spec.accel * 0.8 * ratio * ratio + 4.2;
+    // Gravity component plus an extra penalty for steep climbs so a vertical
+    // climb bleeds energy down to the stall instead of hanging on thrust.
+    const climb = Math.max(0, fwd[1]);
+    const gravity = -9.81 * fwd[1] * 1.9 - climb * climb * 9.81 * 3.8;
+    this.speed += (thrust - drag + gravity - induced) * dt;
+    if (this.systems.engine >= 3) this.throttleTarget = Math.max(0.06, this.throttleTarget - dt * 0.5);
+    this.speed = clamp(this.speed, 4, spec.speed * 1.35);
+
+    // Heavy: velocity lags the nose, so turns arc through the air.
+    const targetVel = scale(fwd, this.speed);
+    this.vel = lerpVec(this.vel, targetVel, 1 - Math.exp(-dt * 3));
     this.pos = add(this.pos, scale(this.vel, dt));
-    this.pos[1] -= stall * 14 * dt;
+    this.pos[1] -= stall * stall * 32 * dt;
+
+    // Stall horn and buffeting feedback.
+    this.sound.setStall(stall > 0.22);
+    if (stall > 0.3) this.shake = Math.max(this.shake, 0.22 + stall * 0.25);
+    if (this.gForce > 8) this.shake = Math.max(this.shake, (this.gForce - 8) * 0.04);
+
+    if (worstSystem(this.systems) > 0 && now - this.lastSmokeAt > 110) {
+      this.lastSmokeAt = now;
+      this.emitOwnDamageSmoke();
+    }
 
     const radial = Math.hypot(this.pos[0], this.pos[2]);
     if (radial > WORLD_SOFT_LIMIT) {
@@ -796,7 +925,7 @@ export class Game {
     this.net.send({ t: 'crash' });
     this.speed = 0;
     this.pos[1] = 3;
-    this.die('THE SEA', 'crash');
+    this.die('THE SEA', 'crash', 'IMPACT WITH THE SEA');
   }
 
   private tryFire(now: number, spec: PlaneSpec) {
@@ -808,10 +937,13 @@ export class Game {
     this.nextShot = now + 1000 / spec.fireRate;
     this.ammo--;
     const forward = qForward(this.q);
-    const muzzle = add(add(this.pos, scale(forward, 7.5)), scale(qUp(this.visualQ), -0.4));
-    const vel = add(scale(forward, spec.bulletSpeed), this.vel);
+    // Slight convergence toward the crosshair without letting shots fly sideways.
+    let fireDir = norm(lerpVec(forward, this.aim, 0.38));
+    if (dot(fireDir, forward) < 0.9) fireDir = forward;
+    const muzzle = add(add(this.pos, scale(fireDir, 7.5)), scale(qUp(this.visualQ), -0.4));
+    const vel = add(scale(fireDir, spec.bulletSpeed), this.vel);
     this.spawnBulletMesh(new THREE.Vector3(...muzzle), new THREE.Vector3(...vel), true, spec.dmg);
-    this.net.send({ t: 'shot', p: muzzle, d: forward });
+    this.net.send({ t: 'shot', p: muzzle, d: fireDir });
     this.sound.gun();
     this.muzzleAt(muzzle);
     this.shake = Math.min(0.5, this.shake + 0.05);
@@ -854,10 +986,16 @@ export class Game {
           if (!r.alive) continue;
           if (segmentSphere(b.prev, b.pos, r.pos, HIT_RADIUS)) {
             hit = true;
-            this.net.send({ t: 'hit', target: r.id, dmg: b.dmg });
-            this.hitSpark(b.pos);
+            const point = closestOnSegment(b.prev, b.pos, r.pos);
+            const localQ: Quat = [r.quat.x, r.quat.y, r.quat.z, r.quat.w];
+            const local = qRotate(qConj(localQ), [point.x - r.pos.x, point.y - r.pos.y, point.z - r.pos.z]);
+            const zone = classifyHit([local[0], local[1], local[2]], planeOf(r.plane).model.kind);
+            this.net.send({ t: 'hit', target: r.id, dmg: b.dmg, local: [local[0], local[1], local[2]] });
+            this.hitSpark(point);
+            this.ui.hitZone(systemsLabel(zone), zone, this.mouseScreen.x, this.mouseScreen.y);
             this.ui.hitMarker();
             this.sound.hit();
+            this.lastLocalHitAt = performance.now();
             break;
           }
         }
@@ -910,6 +1048,10 @@ export class Game {
       const d = dist([r.pos.x, r.pos.y, r.pos.z], this.pos);
       r.tag.update(r.hp / Math.max(1, r.maxHp), d);
       this.animateMesh(r.mesh, dt, 0.85, performance.now());
+      if (worstSystem(r.systems) > 0 && performance.now() - r.lastSmoke > 120) {
+        r.lastSmoke = performance.now();
+        this.remoteDamageSmoke(r);
+      }
     }
   }
 
@@ -1038,10 +1180,20 @@ export class Game {
     this.addParticle(p, new THREE.Vector3(0, 0, 0), 0.06, 2.4, 5.5, this.fireTex, true);
   }
 
-  private addParticle(pos: THREE.Vector3, vel: THREE.Vector3, life: number, s0: number, s1: number, tex: THREE.Texture, additive: boolean) {
+  private addParticle(
+    pos: THREE.Vector3,
+    vel: THREE.Vector3,
+    life: number,
+    s0: number,
+    s1: number,
+    tex: THREE.Texture,
+    additive: boolean,
+    color = 0xffffff,
+  ) {
     if (this.particles.length > 210) return;
     const mat = new THREE.SpriteMaterial({
       map: tex,
+      color: new THREE.Color(color),
       transparent: true,
       depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
@@ -1052,6 +1204,84 @@ export class Game {
     sprite.scale.setScalar(s0);
     this.world.scene.add(sprite);
     this.particles.push({ sprite, vel: vel.clone(), life, maxLife: life, size0: s0, size1: s1 });
+  }
+
+  private emitOwnDamageSmoke() {
+    const q = this.visualQ;
+    const sys = this.systems;
+    const back = -0.12;
+    const heavy = sys.engine >= 2;
+    const origin = add(this.pos, qRotate(q, [0, 0.15, 2.9]));
+    const vel = new THREE.Vector3(
+      -this.vel[0] * 0.06 + (Math.random() - 0.5) * 3,
+      2 + Math.random() * 3,
+      -this.vel[2] * 0.06 + (Math.random() - 0.5) * 3,
+    );
+    this.addParticle(
+      new THREE.Vector3(origin[0], origin[1] + back, origin[2]),
+      vel,
+      1.1 + Math.random() * 0.7,
+      1.6,
+      heavy ? 20 : 11,
+      this.smokeTex,
+      false,
+      heavy ? 0x1c1c1c : 0x4a4a4a,
+    );
+    if (sys.engine >= 2 && Math.random() < 0.55) {
+      const firePos = add(this.pos, qRotate(q, [0, 0.1, 3.4]));
+      this.addParticle(
+        new THREE.Vector3(...firePos),
+        new THREE.Vector3((Math.random() - 0.5) * 2, 1, (Math.random() - 0.5) * 2),
+        0.35,
+        1.4,
+        5,
+        this.fireTex,
+        true,
+      );
+    }
+    if (sys.wingL > 0 || sys.wingR > 0) {
+      const side = sys.wingL > 0 ? -1 : 1;
+      const wp = add(this.pos, qRotate(q, [side * 4.1, 0.1, 0.8]));
+      this.addParticle(
+        new THREE.Vector3(...wp),
+        new THREE.Vector3((Math.random() - 0.5) * 2, 1.5, (Math.random() - 0.5) * 2),
+        0.8,
+        1.2,
+        7,
+        this.smokeTex,
+        false,
+        0x3c3c3c,
+      );
+    }
+  }
+
+  private remoteDamageSmoke(r: Remote) {
+    const q: Quat = [r.quat.x, r.quat.y, r.quat.z, r.quat.w];
+    const sys = r.systems;
+    const local: Vec3 = sys.engine > 0 ? [0, 0.15, 3.0] : [sys.wingL > 0 ? -3.8 : 3.8, 0, 0.8];
+    const p = add([r.pos.x, r.pos.y, r.pos.z], qRotate(q, local));
+    const f = qForward(q);
+    this.addParticle(
+      new THREE.Vector3(p[0], p[1], p[2]),
+      new THREE.Vector3(-f[0] * 4 + (Math.random() - 0.5) * 2, 1.4, -f[2] * 4 + (Math.random() - 0.5) * 2),
+      1.1,
+      1.4,
+      sys.engine >= 2 ? 14 : 8,
+      this.smokeTex,
+      false,
+      sys.engine >= 2 ? 0x202020 : 0x4c4c4c,
+    );
+    if (sys.engine >= 2 && Math.random() < 0.4) {
+      this.addParticle(
+        new THREE.Vector3(p[0], p[1], p[2]),
+        new THREE.Vector3((Math.random() - 0.5) * 2, 1.2, (Math.random() - 0.5) * 2),
+        0.3,
+        1.2,
+        4,
+        this.fireTex,
+        true,
+      );
+    }
   }
 
   private updateParticles(dt: number) {
@@ -1081,7 +1311,7 @@ export class Game {
     const spec = planeOf(this.myPlane);
     const hpTarget = Math.max(0, this.hp);
     this.ui.updateFlight({
-      speed: this.vel ? Math.hypot(this.vel[0], this.vel[1], this.vel[2]) : 0,
+      speed: this.speed,
       throttle: this.throttle,
       alt: this.pos[1],
       hp: hpTarget,
@@ -1091,7 +1321,8 @@ export class Game {
       reloading: this.reloading,
       reloadPct: this.reloading ? clamp(1 - (this.reloadEnd - now) / RELOAD_MS, 0, 1) : 0,
       plane: this.myPlane,
-      gforce: 0,
+      gforce: this.gForce,
+      stall: this.stallAmount,
     });
     this.ui.setPing(this.ping);
     if (this.mode === 'dead') {
@@ -1136,7 +1367,8 @@ export class Game {
       this.ui.setCrosshair(this.mouseScreen.x, this.mouseScreen.y, this.mode === 'playing' && this.ui.state === 'playing' && !this.showScore);
       this.updateHud(now);
       this.drawMinimap(now);
-      this.sound.updateEngine(this.throttle, this.speed, planeOf(this.myPlane).speed, this.alive);
+      const myKind = planeOf(this.myPlane).model.kind;
+      this.sound.updateEngine(this.throttle, this.speed, planeOf(this.myPlane).speed, this.alive, myKind);
       if (now - this.lastPing > 2000) {
         this.lastPing = now;
         this.net.send({ t: 'ping', ts: now });
@@ -1172,7 +1404,7 @@ export class Game {
 
   private createDemoMesh() {
     if (this.demoMesh) return;
-    const plane = this.profile?.plane || this.myPlane || 'falcon';
+    const plane = this.profile?.plane || this.myPlane || 'mustang';
     this.demoMesh = createPlaneMesh(planeOf(plane));
     this.demoMesh.group.position.set(0, 500, 0);
     this.world.scene.add(this.demoMesh.group);

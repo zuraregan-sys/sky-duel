@@ -1,8 +1,8 @@
 /**
  * End-to-end smoke test for the Sky Duel arena.
- * Requires `wrangler dev --port 8787` running locally.
+ * Requires `wrangler dev --port 8788` running locally, or ARENA_URL pointing at a deployment.
  */
-const URL = process.env.ARENA_URL || 'ws://127.0.0.1:8787/ws';
+const URL = process.env.ARENA_URL || 'ws://127.0.0.1:8788/ws';
 const results = [];
 let failures = 0;
 let step = 'start';
@@ -40,7 +40,7 @@ function connect(id, name) {
     msgs,
     open,
     send: (o) => ws.send(JSON.stringify(o)),
-    wait(pred, timeout = 6000) {
+    wait(pred, timeout = 7000) {
       const existing = msgs.find(pred);
       if (existing) return Promise.resolve(existing);
       return new Promise((resolve, reject) => {
@@ -64,25 +64,13 @@ const levelOf = (xp) => {
   return l;
 };
 
-async function strike(attacker, targetId, hits = 14) {
+const place = (client, pos) => client.send({ t: 'state', p: pos, q: [0, 0, 0, 1], s: 80, th: 0.3 });
+
+async function strike(attacker, targetId, local, hits) {
   for (let i = 0; i < hits; i++) {
-    attacker.send({ t: 'hit', target: targetId, dmg: 18 });
+    attacker.send({ t: 'hit', target: targetId, dmg: 18, local });
     await sleep(56);
   }
-}
-
-/** Line up behind a target from the latest snapshot and unload into it. */
-async function engage(client, snap, targetId) {
-  const node = snap.pl.find((p) => p[0] === targetId);
-  if (!node) throw new Error('target not in snapshot');
-  const [, x, y, z] = node;
-  client.send({ t: 'state', p: [x, y, z + 240], q: [0, 0, 0, 1], s: 120, th: 0.8 });
-  await sleep(120);
-  await strike(client, targetId);
-}
-
-function botInFront(snap) {
-  return snap.pl.find((p) => p[0].startsWith('bot-') && p[10] === 1);
 }
 
 async function main() {
@@ -92,52 +80,66 @@ async function main() {
   const A = connect(idA, 'ALPHA');
   const B = connect(idB, 'BRAVO');
   await Promise.all([A.open, B.open]);
-  A.send({ t: 'hello', id: idA, name: 'ALPHA', plane: 'falcon' });
-  B.send({ t: 'hello', id: idB, name: 'BRAVO', plane: 'falcon' });
+  A.send({ t: 'hello', id: idA, name: 'ALPHA', plane: 'mustang' });
+  B.send({ t: 'hello', id: idB, name: 'BRAVO', plane: 'mustang' });
 
   at('welcome');
   const wa = await A.wait((m) => m.t === 'welcome');
   const wb = await B.wait((m) => m.t === 'welcome');
   check('both pilots receive welcome', !!wa.id && !!wb.id);
-  check('roster is populated with bots', wa.roster.length >= 3, `${wa.roster.length} entities`);
-  check('starting profile', wa.you.money === 500 && wa.you.owned.includes('falcon'), JSON.stringify({ money: wa.you.money, owned: wa.you.owned }));
+  check('roster is populated', wa.roster.length >= 2, `${wa.roster.length} entities`);
+  check('starting profile', wa.you.money === 500 && wa.you.owned.includes('mustang'), JSON.stringify({ money: wa.you.money, owned: wa.you.owned }));
 
   at('snapshots');
-  await sleep(400);
+  await sleep(500);
   const snaps = A.msgs.filter((m) => m.t === 's');
   check('server broadcasts snapshots', snaps.length >= 2, `${snaps.length} snapshots`);
   check('snapshot contains bot entities', snaps.at(-1).pl.some((p) => p[0].startsWith('bot-')));
 
-  at('first kill');
-  const bot1 = botInFront(snaps.at(-1));
-  check('found a live bot target', !!bot1, bot1 ? bot1[0] : 'none');
-  await engage(A, snaps.at(-1), bot1[0]);
-  const kill1 = await A.wait((m) => m.t === 'kill' && m.victim === bot1[0]);
-  check('hit is validated and kill broadcast', kill1.killer === wa.id, `${kill1.killerName} -> ${kill1.victimName}`);
+  at('line up');
+  place(B, [0, 500, -180]);
+  place(A, [0, 500, 0]);
+  await sleep(2300);
+
+  at('localised damage');
+  A.send({ t: 'hit', target: wb.id, dmg: 18, local: [3.2, 0.1, 0] });
+  const wingDmg = await A.wait((m) => m.t === 'dmg' && m.id === wb.id && m.zone === 'wing');
+  check('wing hit is detected as a wing zone', wingDmg.zone === 'wing');
+  const wingSys = await A.wait((m) => m.t === 'sys' && m.id === wb.id && m.sys.wingL + m.sys.wingR > 0);
+  check('wing damage is tracked in the systems model', wingSys.sys.wingL + wingSys.sys.wingR > 0, JSON.stringify(wingSys.sys));
+
+  at('cockpit kill');
+  A.send({ t: 'hit', target: wb.id, dmg: 18, local: [0, 0.65, -1] });
+  const kill1 = await A.wait((m) => m.t === 'kill' && m.victim === wb.id);
+  check('cockpit hit is an instant pilot kill', kill1.reason === 'pilot' && kill1.zone === 'pilot', `${kill1.reason}/${kill1.zone}`);
   const you1 = await A.wait((m) => m.t === 'you' && m.you.xp >= 300);
   check('kill awards XP', you1.you.xp === 300, `xp=${you1.you.xp}`);
   check('kill awards credits', you1.you.money === 720, `money=${you1.you.money}`);
   check('kill credited on profile', you1.you.kills === 1, `kills=${you1.you.kills}`);
 
+  at('respawn target');
+  await sleep(4400);
+  B.send({ t: 'respawn' });
+  await B.wait((m) => m.t === 'spawn');
+  place(B, [0, 500, -180]);
+  place(A, [0, 500, 0]);
+  await sleep(2300);
+
   at('second kill');
-  await sleep(300);
-  const fresh = A.msgs.filter((m) => m.t === 's').at(-1);
-  const bot2 = botInFront(fresh);
-  check('found second bot target', !!bot2, bot2 ? bot2[0] : 'none');
-  await engage(A, fresh, bot2[0]);
-  await A.wait((m) => m.t === 'kill' && m.victim === bot2[0]);
+  await strike(A, wb.id, [0, 0, 0], 12);
+  await A.wait((m) => m.t === 'kill' && m.victim === wb.id);
   const you2 = await A.wait((m) => m.t === 'you' && m.you.xp >= 600);
   const lvl = levelOf(you2.you.xp);
   check('second kill reaches level 2', lvl === 2, `xp=${you2.you.xp} level=${lvl}`);
   const levelup = await A.wait((m) => m.t === 'levelup' && m.level === 2);
-  check('level-up event unlocks Hornet', levelup.unlocked.includes('hornet'), JSON.stringify(levelup.unlocked));
+  check('level-up event unlocks Spitfire', levelup.unlocked.includes('spitfire'), JSON.stringify(levelup.unlocked));
 
   at('purchase');
-  A.send({ t: 'buy', plane: 'hornet' });
-  const buy = await A.wait((m) => m.t === 'buy' && m.plane === 'hornet');
-  check('buying Hornet succeeds at level 2', buy.ok === true, buy.ok ? 'ok' : buy.error);
-  const you3 = await A.wait((m) => m.t === 'you' && m.you.owned.includes('hornet'));
-  check('profile owns Hornet after purchase', you3.you.owned.includes('hornet'));
+  A.send({ t: 'buy', plane: 'spitfire' });
+  const buy = await A.wait((m) => m.t === 'buy' && m.plane === 'spitfire');
+  check('buying Spitfire succeeds at level 2', buy.ok === true, buy.ok ? 'ok' : buy.error);
+  const you3 = await A.wait((m) => m.t === 'you' && m.you.owned.includes('spitfire'));
+  check('profile owns Spitfire after purchase', you3.you.owned.includes('spitfire'));
   check('credits deducted', you3.you.money === 340, `money=${you3.you.money}`);
 
   at('persistence');
@@ -145,14 +147,17 @@ async function main() {
   A.ws.close();
   const A2 = connect(idA, 'ALPHA');
   await A2.open;
-  A2.send({ t: 'hello', id: idA, name: 'ALPHA', plane: 'hornet' });
+  A2.send({ t: 'hello', id: idA, name: 'ALPHA', plane: 'spitfire' });
   const wa2 = await A2.wait((m) => m.t === 'welcome');
-  check('profile persists across reconnect', wa2.you.xp === 600 && wa2.you.owned.includes('hornet') && wa2.you.money === 340, JSON.stringify({ xp: wa2.you.xp, money: wa2.you.money }));
-  check('selected plane persists', wa2.you.plane === 'hornet', wa2.you.plane);
+  check('profile persists across reconnect', wa2.you.xp === 600 && wa2.you.owned.includes('spitfire') && wa2.you.money === 340, JSON.stringify({ xp: wa2.you.xp, money: wa2.you.money }));
+  check('selected plane persists', wa2.you.plane === 'spitfire', wa2.you.plane);
 
   at('crash');
-  B.send({ t: 'state', p: [10, 3, 10], q: [0, 0, 0, 1], s: 20, th: 0.2 });
-  await sleep(100);
+  await sleep(4400);
+  B.send({ t: 'respawn' });
+  await B.wait((m) => m.t === 'spawn');
+  place(B, [10, 3, 10]);
+  await sleep(120);
   B.send({ t: 'crash' });
   const crashKill = await B.wait((m) => m.t === 'kill' && m.victim === wb.id && m.reason === 'crash');
   check('water crash registers a death', crashKill.reason === 'crash');

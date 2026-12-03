@@ -8,7 +8,7 @@ if (!id) {
 const ws = new WebSocket(url);
 let timer = null;
 ws.addEventListener('open', () => {
-  ws.send(JSON.stringify({ t: 'hello', id, name: 'DUMMY', plane: 'falcon' }));
+  ws.send(JSON.stringify({ t: 'hello', id, name: 'DUMMY', plane: 'mustang' }));
 });
 ws.addEventListener('message', (e) => {
   const m = JSON.parse(String(e.data));

@@ -1,4 +1,5 @@
 import type { Quat, Vec3 } from './math';
+import type { HitZone, Systems } from './damage';
 
 export interface Profile {
   id: string;
@@ -36,8 +37,9 @@ export type ServerMsg =
   | { t: 'roster'; players: RosterEntry[] }
   | SnapshotMsg
   | { t: 'shot'; id: string; p: Vec3; d: Vec3; s: number }
-  | { t: 'dmg'; id: string; hp: number; by: string | null }
-  | { t: 'kill'; killer: string | null; victim: string; killerName: string; victimName: string; victimPlane: string; pos: Vec3; reason: string }
+  | { t: 'dmg'; id: string; hp: number; by: string | null; zone: HitZone; p: Vec3 }
+  | { t: 'sys'; id: string; sys: Systems }
+  | { t: 'kill'; killer: string | null; victim: string; killerName: string; victimName: string; victimPlane: string; pos: Vec3; reason: string; zone?: HitZone }
   | { t: 'you'; you: Profile }
   | { t: 'levelup'; level: number; unlocked: string[] }
   | { t: 'spawn'; p: Vec3; q: Quat; plane: string }
@@ -49,7 +51,7 @@ export type ClientMsg =
   | { t: 'hello'; id: string; name: string; plane: string }
   | { t: 'state'; p: Vec3; q: Quat; s: number; th: number }
   | { t: 'shot'; p: Vec3; d: Vec3 }
-  | { t: 'hit'; target: string; dmg: number }
+  | { t: 'hit'; target: string; dmg: number; local: Vec3 }
   | { t: 'missile'; target: string }
   | { t: 'crash' }
   | { t: 'respawn' }

@@ -1,20 +1,59 @@
 # SKY DUEL
 
-Arcade aerial PvP that runs in the browser. Third-person mouse-aim flight, throttle on **W / S**, free-for-all deathmatch against real players and AI aces, and a persistent hangar where kills earn XP and credits that unlock new aircraft.
+Arcade-sim aerial PvP in the browser. Mouse-aim dogfighting with a real energy model, locational damage, a propeller-to-jet hangar and a persistent XP/credit progression.
 
-Live build: **https://sky-duel.zuraregan.workers.dev**
+Live build: **https://sky-duel.zuraregan.workers.dev**  
+Repo: **https://github.com/zuraregan-sys/sky-duel**
 
 ![Sky Duel](docs/screenshot.jpg)
 
-## Features
+## Flight model
 
-- **Mouse-aim flight** — the fighter's nose follows the crosshair, the camera sits behind and rolls with the aircraft, and throttle is on `W`/`S`.
-- **True multiplayer** — WebSocket free-for-all hosted on a Cloudflare Durable Object. One shared arena, 12 pilot slots, server-side hit validation, kill attribution and assists.
-- **AI aces** — up to four bots fill the arena so there is always a dogfight, even solo.
-- **Progression** — every kill gives **+300 XP** and **+$220**; assists pay **+120 XP / +$60**. Eight aircraft unlock at levels 1–20 and are bought with credits. Everything persists per pilot id.
-- **Arcade-sim feel** — thrust/drag/gravity coupling, energy loss in climbs, stall behaviour, banked turns and a lagging chase camera.
-- **Polished HUD** — speed, altitude, throttle, hull, cannons/reload, tactical minimap, kill feed, scoreboard (`TAB`), damage vignette, hit markers and procedural sound.
-- **No external art assets** — every aircraft, island, cloud and effect is generated at runtime.
+The plane has weight and energy, not just a camera:
+
+- **Energy** — thrust, parasitic drag, induced drag from hard turns, and gravity along the nose. Climb and the airspeed falls; dive and it builds. A sustained vertical climb bleeds down through the stall, drops the nose and forces a recovery dive.
+- **Stall** — below the wing's stall speed lift collapses: control authority drops hard, the nose wanders down, the airframe sinks, the screen buffets, a stall horn sounds and the **STALL** warning flashes. A short stall-hold keeps the recovery readable.
+- **Turn rate** — full stick at low speed gives the tightest radius (roughly `V/ω`); high speed stiffens the controls. Throttle has spool-up lag, velocity lags the nose, and the chase camera rolls and trails the aircraft.
+- **G loading** — turning at speed pulls G; high-G turns bleed energy faster and shake the camera. The HUD shows live G.
+- **Damage consequences** — a damaged airframe changes how it flies, not just its HP.
+
+## Locational damage
+
+Impacts are classified in the target's local frame, validated server-side:
+
+| Zone | Effect |
+| --- | --- |
+| **Cockpit** | instant pilot kill |
+| **Wing** | stability loss, roll drift, reduced turn rate, wing smoke |
+| **Engine** | thrust/power loss, black smoke and fire |
+| **Tail** | reduced pitch/turn authority |
+| **Fuselage** | hull damage |
+
+The HUD **SYSTEMS** panel tracks ENG / WING / TAIL damage. Hits show a **WING / ENGINE / TAIL / PILOT** marker at the crosshair, and damaged planes trail smoke (and fire at critical engine damage).
+
+## Aircraft (propellers → jets)
+
+All silhouettes are procedural, with the cues of their real counterparts: elliptical Spitfire wings, the Corsair's gull wing, swept Sabre and MiG wings, the Phantom's twin tails and the Raptor's delta planform.
+
+| Level | Aircraft | Price | Class |
+| --- | --- | --- | --- |
+| 1 | P-51 Mustang | free | bare-metal prop fighter |
+| 2 | Spitfire Mk IX | $600 | elliptical-wing turner |
+| 4 | A6M Zero | $1,600 | ultra-agile, fragile |
+| 6 | F4U Corsair | $3,500 | gull-wing heavy fighter |
+| 9 | F-86 Sabre | $7,000 | first-generation jet |
+| 12 | MiG-15 | $12,000 | swept-wing jet |
+| 16 | F-4 Phantom II | $20,000 | twin-engine heavyweight |
+| 20 | F-22 Raptor | $35,000 | apex stealth fighter |
+
+Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owned aircraft and the selected airframe persist per pilot.
+
+## Combat
+
+- WebSocket free-for-all on a Cloudflare Durable Object, 12 pilot slots, server-side hit validation and cockpit/pilot checks.
+- Three AI aces fill the arena. They fly slower than a player, make aim errors, miss often, break defensively when you get on their six, and sometimes dogfight each other.
+- Kill feed, scoreboard (`TAB`), assists, hit markers, tactical minimap, damage vignette and respawn flow.
+- Procedural audio: separate prop and turbine engine layers, wind, cannon with punch, explosions through a convolution reverb, hit pings, stall horn, damage alarm and level-up sting.
 
 ## Controls
 
@@ -25,31 +64,16 @@ Live build: **https://sky-duel.zuraregan.workers.dev**
 | Left mouse / `Space` | Cannons |
 | `R` | Reload |
 | `TAB` | Scoreboard |
-| `H` | Hangar (on the menu or while down) |
+| `H` | Hangar (menu or while down) |
 | `M` | Mute |
 | `Esc` | Close overlays |
 
-## Aircraft
-
-| Level | Aircraft | Price | Role |
-| --- | --- | --- | --- |
-| 1 | Falcon T-1 | free | trainer |
-| 2 | Hornet F-2 | $600 | light interceptor |
-| 4 | Viper F-4 | $1,600 | knife-fighter |
-| 6 | Spectre F-6 | $3,500 | twin-cannon gunship |
-| 9 | Sabre X | $7,000 | high-altitude predator |
-| 12 | Raptor V | $12,000 | air superiority |
-| 16 | Nighthawk | $20,000 | stealth gunship |
-| 20 | Tempest Zero | $35,000 | apex fighter |
-
-Each airframe trades top speed, turn rate, hull and cannon DPS differently.
-
 ## Stack
 
-- **Client:** TypeScript, Three.js, Vite, hand-written CSS HUD.
+- **Client:** TypeScript, Three.js, Vite, hand-written CSS HUD, WebAudio synthesis.
 - **Server:** Cloudflare Worker + Durable Object (`Arena`), static assets served by the same Worker.
-- **Persistence:** Durable Object storage (pilot profiles). No accounts — a random pilot id lives in `localStorage`.
-- **Tests:** Node script that drives two WebSocket clients through join, combat, economy, purchase, persistence and crash flows.
+- **Persistence:** Durable Object storage (pilot profiles).
+- **Tests:** Node WebSocket harness covering economy, unlocks, persistence and locational damage.
 
 ## Local development
 
@@ -60,23 +84,21 @@ npm run dev        # Vite on :5173, arena on :8787 (WebSocket proxied)
 
 Open http://localhost:5173.
 
-For a production-like run:
+Production-like run:
 
 ```bash
 npm run build
 npx wrangler dev --port 8787
 ```
 
-Open http://127.0.0.1:8787.
-
 ## Tests
 
 ```bash
-npx wrangler dev --port 8787   # in one terminal
-npm run smoke                  # in another
+npx wrangler dev --port 8788   # in one terminal
+$env:ARENA_URL="ws://127.0.0.1:8788/ws"; npm run smoke
 ```
 
-The smoke test asserts kill XP/credits, level-up, level-gated purchases, persistence across reconnect and crash deaths.
+The 19-check smoke test verifies: two-client join, bot fill, kill XP/credits, wing-zone detection and systems tracking, cockpit instant kills, level 2 unlock, level-gated purchase, persistence across reconnect and crash deaths.
 
 ## Deploy
 
@@ -89,9 +111,9 @@ npm run deploy     # vite build + wrangler deploy
 ## Project layout
 
 ```
-shared/          math, aircraft catalogue, progression, protocol types
+shared/          math, aircraft catalogue, progression, damage model, protocol
 worker/          Cloudflare Worker entry + Arena Durable Object
 src/             game client (flight, rendering, HUD, net, audio)
 src/scene/       procedural world and aircraft meshes
-scripts/smoke.mjs end-to-end arena test
+scripts/         arena smoke test and target harness
 ```

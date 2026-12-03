@@ -13,16 +13,26 @@ import {
   cross,
   dist,
   dot,
-  len,
+  hash01,
   norm,
+  qConj,
   qForward,
   qLookDir,
+  qRotate,
   rotateDirTowards,
   scale,
   sub,
   type Quat,
   type Vec3,
 } from '../shared/math';
+import {
+  ZONE_MULT,
+  addZoneDamage,
+  classifyHit,
+  emptySystems,
+  type HitZone,
+  type Systems,
+} from '../shared/damage';
 import type { Profile, RosterEntry, SnapshotEntry } from '../shared/protocol';
 
 const TICK_MS = 50;
@@ -30,13 +40,19 @@ const RESPAWN_MS = 4200;
 const MAX_PLAYERS = 12;
 const WORLD_RADIUS = 6500;
 const BOT_NAMES = ['VULTURE', 'MAVERICK', 'ROOK', 'KESTREL', 'GHOST', 'COBRA', 'JACKAL', 'ONYX'];
-const BOT_PLANES = ['falcon', 'hornet', 'viper', 'spectre', 'sabre'];
+const BOT_PLANES = ['mustang', 'spitfire', 'zero', 'corsair', 'sabre'];
 
 interface BotState {
   dir: Vec3;
   bank: number;
   phase: number;
   fireCd: number;
+  targetId: string;
+  retargetAt: number;
+  aimError: Vec3;
+  aimErrorAt: number;
+  breakUntil: number;
+  breakDir: Vec3;
 }
 
 interface Player {
@@ -59,6 +75,7 @@ interface Player {
   lastStateAt: number;
   lastHit: Map<string, number>;
   dmgBy: Map<string, number>;
+  systems: Systems;
   botState?: BotState;
 }
 
@@ -70,6 +87,7 @@ const sanitizeName = (raw: unknown): string => {
   return s.length >= 2 ? s : 'PILOT';
 };
 
+const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -92,9 +110,7 @@ export class Arena {
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
-    if (url.pathname !== '/ws') {
-      return new Response('sky-duel arena', { status: 200 });
-    }
+    if (url.pathname !== '/ws') return new Response('sky-duel arena', { status: 200 });
     if ((req.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
       return new Response('expected websocket', { status: 426 });
     }
@@ -122,7 +138,7 @@ export class Arena {
     try {
       ws.send(JSON.stringify(msg));
     } catch {
-      /* socket closed */
+      /* closed */
     }
   }
 
@@ -206,18 +222,19 @@ export class Arena {
           name,
           xp: 0,
           money: STARTING_MONEY,
-          owned: ['falcon'],
-          plane: 'falcon',
+          owned: ['mustang'],
+          plane: 'mustang',
           kills: 0,
           deaths: 0,
         };
       }
-      prof.owned = Array.isArray(prof.owned) && prof.owned.length ? prof.owned.filter((x) => PLANES.some((p) => p.id === x)) : ['falcon'];
+      prof.owned = Array.isArray(prof.owned) && prof.owned.length ? prof.owned.filter((x) => PLANES.some((p) => p.id === x)) : ['mustang'];
+      if (!prof.owned.length) prof.owned = ['mustang'];
       this.profiles.set(id, prof);
     }
     prof.name = name;
     const chosen = planeOf(plane);
-    if (!prof.owned.includes(chosen.id)) prof.plane = prof.owned.includes(prof.plane) ? prof.plane : 'falcon';
+    if (!prof.owned.includes(chosen.id)) prof.plane = prof.owned.includes(prof.plane) ? prof.plane : prof.owned[0];
     return prof;
   }
 
@@ -313,7 +330,7 @@ export class Arena {
       return;
     }
     const name = sanitizeName(m.name);
-    const prof = await this.loadProfile(id, name, String(m.plane || 'falcon'));
+    const prof = await this.loadProfile(id, name, String(m.plane || 'mustang'));
     const now = Date.now();
     const p: Player = {
       id,
@@ -335,11 +352,13 @@ export class Arena {
       lastStateAt: 0,
       lastHit: new Map(),
       dmgBy: new Map(),
+      systems: emptySystems(),
     };
     this.spawn(p, now);
     this.players.set(id, p);
     this.pidOf.set(ws, id);
     this.playerSocket.set(id, ws);
+    this.balanceBots();
     this.send(ws, {
       t: 'welcome',
       id,
@@ -348,7 +367,6 @@ export class Arena {
       self: { p: p.pos, q: p.q, plane: p.plane },
     });
     this.broadcastRoster();
-    this.balanceBots();
     this.ensureTimer();
   }
 
@@ -375,7 +393,7 @@ export class Arena {
         p.q = [qq[0] / l, qq[1] / l, qq[2] / l, qq[3] / l];
       }
     }
-    p.speed = clamp(Number(m.s) || 0, 0, planeOf(p.plane).speed * 1.5);
+    p.speed = clamp(Number(m.s) || 0, 0, planeOf(p.plane).speed * 1.6);
     p.throttle = clamp(Number(m.th) || 0, 0, 1);
   }
 
@@ -400,19 +418,26 @@ export class Arena {
     if (now - (p.lastHit.get(target.id) || 0) < 45) return;
     p.lastHit.set(target.id, now);
     const d = dist(p.pos, target.pos);
-    if (d > 950) return;
+    if (d > 1050) return;
     const to = norm(sub(target.pos, p.pos));
-    if (dot(qForward(p.q), to) < 0.72) return;
+    if (dot(qForward(p.q), to) < 0.68) return;
+
+    let local: Vec3 = [0, 0, 0];
+    const candidate = m.local;
+    if (Array.isArray(candidate) && candidate.length === 3) {
+      const pp: Vec3 = [Number(candidate[0]), Number(candidate[1]), Number(candidate[2])];
+      if (pp.every((n) => Number.isFinite(n)) && Math.hypot(pp[0], pp[1], pp[2]) < 14) local = pp;
+    }
+    const zone = classifyHit(local, planeOf(target.plane).model.kind);
+    const point = add(target.pos, qRotate(target.q, local));
     const spec = planeOf(p.plane);
-    const dmg = clamp(Number(m.dmg) || spec.dmg, 1, spec.dmg * 1.25);
-    this.damage(target, dmg, p, now);
+    const base = clamp(Number(m.dmg) || spec.dmg, 1, spec.dmg * 1.25);
+    this.damage(target, base, p, now, zone, point);
   }
 
   private onCrash(ws: WebSocket) {
     const p = this.playerOf(ws);
     if (!p || !p.alive) return;
-    // A crash only ever hurts the reporting pilot, so trust it even if the
-    // last synced position is still in the air.
     this.kill(p, null, 'crash', Date.now());
   }
 
@@ -461,26 +486,37 @@ export class Arena {
 
   // ---------------------------------------------------------------- combat
 
-  private damage(target: Player, amount: number, by: Player | null, now: number) {
+  private damage(target: Player, amount: number, by: Player | null, now: number, zone: HitZone = 'fuselage', point?: Vec3) {
     if (!target.alive) return;
     if (now < target.invulnUntil) return;
-    target.hp -= amount;
+    const spec = planeOf(target.plane);
+    const dealt = zone === 'pilot' ? target.hp + 1 : amount * ZONE_MULT[zone];
+    target.hp -= dealt;
     if (by && by.id !== target.id) {
-      target.dmgBy.set(by.id, (target.dmgBy.get(by.id) || 0) + amount);
+      target.dmgBy.set(by.id, (target.dmgBy.get(by.id) || 0) + dealt);
     }
-    this.broadcast({ t: 'dmg', id: target.id, hp: Math.max(0, Math.round(target.hp)), by: by ? by.id : null });
-    if (target.hp <= 0) this.kill(target, by, 'shot', now);
+    if (zone !== 'fuselage' && zone !== 'pilot') {
+      const local = point ? qRotate(qConj(target.q), sub(point, target.pos)) : ([0, 0, 0] as Vec3);
+      const next = addZoneDamage(target.systems, zone, local[0]);
+      target.systems = next;
+      this.broadcast({ t: 'sys', id: target.id, sys: next });
+    }
+    const impact: Vec3 = point ? [...point] : [...target.pos];
+    this.broadcast({ t: 'dmg', id: target.id, hp: Math.max(0, Math.round(target.hp)), by: by ? by.id : null, zone, p: impact });
+    if (target.hp <= 0) this.kill(target, by, zone === 'pilot' ? 'pilot' : 'shot', now, zone);
+    void spec;
   }
 
-  private kill(victim: Player, killer: Player | null, reason: string, now: number) {
+  private kill(victim: Player, killer: Player | null, reason: string, now: number, zone?: HitZone) {
     if (!victim.alive) return;
     victim.alive = false;
     victim.hp = 0;
     victim.deaths++;
-    victim.respawnAt = now + (victim.bot ? 6000 : RESPAWN_MS);
+    victim.respawnAt = now + (victim.bot ? 6500 : RESPAWN_MS);
     const victimPos: Vec3 = [...victim.pos];
     victim.lastHit.clear();
     victim.dmgBy.delete(victim.id);
+    victim.systems = emptySystems();
 
     const vprof = this.profileOf(victim);
     if (vprof) {
@@ -511,6 +547,7 @@ export class Arena {
       victimPlane: victim.plane,
       pos: victimPos,
       reason,
+      zone,
     });
     this.broadcastRoster();
   }
@@ -527,7 +564,7 @@ export class Arena {
 
   private spawn(p: Player, now: number) {
     const prof = this.profileOf(p);
-    if (prof) p.plane = prof.owned.includes(prof.plane) ? prof.plane : 'falcon';
+    if (prof) p.plane = prof.owned.includes(prof.plane) ? prof.plane : prof.owned[0];
     const spec = planeOf(p.plane);
     const { pos, q } = this.randomSpawn();
     p.pos = pos;
@@ -537,13 +574,26 @@ export class Arena {
     p.hp = spec.hp;
     p.alive = true;
     p.respawnAt = 0;
-    p.invulnUntil = p.bot ? 0 : now + 1800;
+    p.invulnUntil = p.bot ? 0 : now + 2200;
     p.fireCd = 0;
+    p.systems = emptySystems();
     p.lastHit.clear();
     p.dmgBy.clear();
     if (p.bot) {
-      p.botState = { dir: qForward(q), bank: 0, phase: Math.random() * Math.PI * 2, fireCd: 0 };
+      p.botState = {
+        dir: qForward(q),
+        bank: 0,
+        phase: Math.random() * Math.PI * 2,
+        fireCd: 0,
+        targetId: '',
+        retargetAt: 0,
+        aimError: [0, 0, 0],
+        aimErrorAt: 0,
+        breakUntil: 0,
+        breakDir: [0, 0, 0],
+      };
     }
+    this.broadcast({ t: 'sys', id: p.id, sys: p.systems });
     const ws = this.playerSocket.get(p.id);
     if (ws) this.send(ws, { t: 'spawn', p: p.pos, q: p.q, plane: p.plane });
   }
@@ -572,12 +622,10 @@ export class Arena {
 
   private balanceBots() {
     const humans = [...this.players.values()].filter((p) => !p.bot).length;
-    const desired = clamp(5 - humans, 0, 4);
+    const desired = clamp(4 - humans, 0, 3);
     const bots = [...this.players.values()].filter((p) => p.bot);
     if (bots.length > desired) {
-      for (let i = desired; i < bots.length; i++) {
-        this.players.delete(bots[i].id);
-      }
+      for (let i = desired; i < bots.length; i++) this.players.delete(bots[i].id);
       this.broadcastRoster();
     }
     let toAdd = desired - Math.min(bots.length, desired);
@@ -600,7 +648,7 @@ export class Arena {
       pos,
       q,
       speed: spec.speed * 0.7,
-      throttle: 0.8,
+      throttle: 0.75,
       hp: spec.hp,
       alive: true,
       kills: 0,
@@ -612,57 +660,142 @@ export class Arena {
       lastStateAt: 0,
       lastHit: new Map(),
       dmgBy: new Map(),
-      botState: { dir: qForward(q), bank: 0, phase: Math.random() * Math.PI * 2, fireCd: 0 },
+      systems: emptySystems(),
+      botState: {
+        dir: qForward(q),
+        bank: 0,
+        phase: Math.random() * Math.PI * 2,
+        fireCd: 0,
+        targetId: '',
+        retargetAt: 0,
+        aimError: [0, 0, 0],
+        aimErrorAt: 0,
+        breakUntil: 0,
+        breakDir: [0, 0, 0],
+      },
     };
     this.players.set(id, p);
     this.broadcastRoster();
   }
 
+  private pickBotTarget(p: Player, now: number): Player | null {
+    const bs = p.botState!;
+    if (bs.targetId && now < bs.retargetAt) {
+      const current = this.players.get(bs.targetId);
+      if (current && current.alive && dist(current.pos, p.pos) < 2400) return current;
+    }
+    bs.retargetAt = now + rnd(2400, 4200);
+    const humans: Player[] = [];
+    const bots: Player[] = [];
+    for (const q of this.players.values()) {
+      if (q.id === p.id || !q.alive) continue;
+      const d = dist(q.pos, p.pos);
+      if (d > 2300) continue;
+      (q.bot ? bots : humans).push(q);
+    }
+    let target: Player | null = null;
+    if (humans.length) {
+      humans.sort((a, b) => dist(a.pos, p.pos) - dist(b.pos, p.pos));
+      target = humans[0];
+      if (bots.length && Math.random() < 0.3) {
+        bots.sort((a, b) => dist(a.pos, p.pos) - dist(b.pos, p.pos));
+        if (dist(bots[0].pos, p.pos) < 1400) target = bots[0];
+      }
+    } else if (bots.length) {
+      bots.sort((a, b) => dist(a.pos, p.pos) - dist(b.pos, p.pos));
+      target = bots[0];
+    }
+    bs.targetId = target ? target.id : '';
+    return target;
+  }
+
+  private zoneOffset(target: Player, zone: HitZone): Vec3 {
+    const kind = planeOf(target.plane).model.kind;
+    switch (zone) {
+      case 'wing':
+        return [Math.random() < 0.5 ? -3.1 : 3.1, 0.1, 0];
+      case 'engine':
+        return kind === 'jet' ? [0, 0.15, 3.6] : [0, 0, -3.9];
+      case 'tail':
+        return [0, 0.7, 3.4];
+      case 'pilot':
+        return [0, 0.65, -1.0];
+      default:
+        return [(Math.random() - 0.5) * 1.2, 0, 0.6];
+    }
+  }
+
+  private botFire(target: Player, p: Player, spec: ReturnType<typeof planeOf>, now: number) {
+    const zoneRoll = Math.random();
+    let zone: HitZone = 'fuselage';
+    if (zoneRoll < 0.16) zone = 'wing';
+    else if (zoneRoll < 0.25) zone = 'engine';
+    else if (zoneRoll < 0.31) zone = 'tail';
+    else if (zoneRoll < 0.32) zone = 'pilot';
+    const local = this.zoneOffset(target, zone);
+    const point = add(target.pos, qRotate(target.q, local));
+    this.broadcast({ t: 'shot', id: p.id, p: p.pos, d: qForward(p.q), s: p.speed });
+    if (Math.random() < 0.3) {
+      this.damage(target, spec.dmg * 0.24, p, now, zone, point);
+    }
+  }
+
   private tickBot(p: Player, now: number, dt: number) {
     const spec = planeOf(p.plane);
     const bs = p.botState!;
-    let target: Player | null = null;
-    let best = Infinity;
-    for (const h of this.players.values()) {
-      if (h.bot || !h.alive || h.id === p.id) continue;
-      const d = dist(h.pos, p.pos);
-      if (d < best && d < 1900) {
-        best = d;
-        target = h;
-      }
-    }
+    const target = this.pickBotTarget(p, now);
+
     let desired: Vec3;
     if (target) {
-      const lead = Math.min(1.4, best / spec.bulletSpeed) * target.speed * 0.72;
-      const aim = add(target.pos, scale(qForward(target.q), lead));
+      const d = dist(target.pos, p.pos);
+      // Lead the target, then intentionally smear the aim so fights feel fair.
+      const lead = Math.min(1.2, d / spec.bulletSpeed) * target.speed * 0.75;
+      if (now > bs.aimErrorAt) {
+        bs.aimErrorAt = now + rnd(1300, 2400);
+        const mag = rnd(12, 46);
+        bs.aimError = [rnd(-mag, mag), rnd(-mag * 0.5, mag * 0.5), rnd(-mag, mag)];
+      }
+      const aim = add(add(target.pos, scale(qForward(target.q), lead)), bs.aimError);
       desired = norm(sub(aim, p.pos));
-      if (p.pos[1] < 140) desired = norm([desired[0], Math.max(desired[1], 0.3), desired[2]]);
-      if (dist(p.pos, [0, 0, 0]) > 5200) desired = norm(sub([0, 500, 0], p.pos));
+      if (p.pos[1] < 160) desired = norm([desired[0], Math.max(desired[1], 0.32), desired[2]]);
+      if (dist(p.pos, [0, 0, 0]) > 5200) desired = norm(sub([0, 480, 0], p.pos));
     } else {
-      const ang = (now / 1000) * 0.3 + bs.phase;
-      const goal: Vec3 = [Math.cos(ang) * 1100, 470 + Math.sin(ang * 1.7) * 120, Math.sin(ang) * 1100];
-      desired = norm(sub(goal, p.pos));
-    }
-    const turn = spec.turn * 0.85 * dt;
-    const newDir = rotateDirTowards(bs.dir, desired, turn);
-    const c = cross(bs.dir, newDir);
-    const bankTarget = clamp(c[1] * 26, -1.1, 1.1);
-    bs.bank += (bankTarget - bs.bank) * Math.min(1, dt * 6);
-    bs.dir = newDir;
-    p.q = qLookDir(newDir, bs.bank);
-    p.speed += (spec.speed * 0.95 - p.speed) * Math.min(1, dt * 1.4);
-    p.pos = add(p.pos, scale(newDir, p.speed * dt));
-    if (p.pos[1] < 60) {
-      p.pos[1] = 60;
-      bs.dir = norm([bs.dir[0], 0.25, bs.dir[2]]);
+      const ang = (now / 1000) * 0.26 + bs.phase;
+      desired = norm(sub([Math.cos(ang) * 1100, 470 + Math.sin(ang * 1.7) * 140, Math.sin(ang) * 1100], p.pos));
     }
 
-    if (target && best < 720 && now >= bs.fireCd) {
+    // Defensive break when a human is glued to their six.
+    if (target && !target.bot && dist(target.pos, p.pos) < 380) {
+      const toHuman = norm(sub(target.pos, p.pos));
+      if (dot(qForward(p.q), toHuman) < -0.15) {
+        bs.breakUntil = now + 1500;
+        bs.breakDir = norm([cross(qForward(p.q), [0, 1, 0])[0], -0.35, cross(qForward(p.q), [0, 1, 0])[2]]);
+      }
+    }
+    if (now < bs.breakUntil) desired = bs.breakDir;
+
+    // Slow, readable turn rate so a player can outfly them.
+    const turn = spec.turn * 0.42 * dt;
+    const newDir = rotateDirTowards(bs.dir, desired, turn);
+    const c = cross(bs.dir, newDir);
+    const bankTarget = clamp(c[1] * 24, -1.0, 1.0);
+    bs.bank += (bankTarget - bs.bank) * Math.min(1, dt * 4);
+    bs.dir = newDir;
+    p.q = qLookDir(newDir, bs.bank);
+    const targetSpeed = spec.speed * (now < bs.breakUntil ? 0.95 : 0.8);
+    p.speed += (targetSpeed - p.speed) * Math.min(1, dt * 1.1);
+    p.pos = add(p.pos, scale(newDir, p.speed * dt));
+    if (p.pos[1] < 80) {
+      p.pos[1] = 80;
+      bs.dir = norm([bs.dir[0], 0.28, bs.dir[2]]);
+    }
+
+    if (target) {
+      const d = dist(target.pos, p.pos);
       const to = norm(sub(target.pos, p.pos));
-      if (dot(newDir, to) > 0.983) {
-        bs.fireCd = now + Math.max(150, (1000 / spec.fireRate) * 2.8);
-        this.broadcast({ t: 'shot', id: p.id, p: p.pos, d: newDir, s: p.speed });
-        if (Math.random() < 0.32) this.damage(target, Math.max(3, Math.round(spec.dmg * 0.32)), p, now);
+      if (d < 640 && now >= bs.fireCd && dot(newDir, to) > 0.965) {
+        bs.fireCd = now + 460 + Math.random() * 240;
+        this.botFire(target, p, spec, now);
       }
     }
   }

@@ -16,16 +16,24 @@ export interface FlightHud {
   reloadPct: number;
   plane: string;
   gforce: number;
+  stall: number;
 }
 
 const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-function planeIcon(color: string, accent: string) {
+function planeIcon(color: string, accent: string, prop: boolean) {
+  const wing = prop
+    ? 'M60 8 L64 30 L112 37 L112 45 L64 42 L62 58 L74 64 L74 68 L60 64 L46 68 L46 64 L58 58 L56 42 L8 45 L8 37 L56 30 Z'
+    : 'M60 4 L66 30 L114 46 L114 52 L66 44 L64 60 L76 66 L76 70 L60 66 L44 70 L44 66 L56 60 L54 44 L6 52 L6 46 L54 30 Z';
+  const propDisc = prop
+    ? `<ellipse cx="60" cy="9" rx="14" ry="2.6" fill="none" stroke="${accent}" stroke-width="2" opacity="0.9"/><circle cx="60" cy="9" r="2" fill="${accent}"/>`
+    : '';
   return `<svg viewBox="0 0 120 70" class="plane-icon" aria-hidden="true">
-    <path d="M60 4 L66 30 L114 46 L114 52 L66 44 L64 60 L76 66 L76 70 L60 66 L44 70 L44 66 L56 60 L54 44 L6 52 L6 46 L54 30 Z" fill="${accent}" opacity="0.92"/>
+    <path d="${wing}" fill="${accent}" opacity="0.92"/>
     <path d="M60 12 L63 34 L60 58 L57 34 Z" fill="${color}"/>
     <circle cx="60" cy="34" r="3.4" fill="#06121b"/>
+    ${propDisc}
   </svg>`;
 }
 
@@ -164,7 +172,14 @@ export class UI {
       </div>
     </div>
     <div class="alt panel"><span>ALT</span><b data-el="hud-alt">0</b><em>M</em></div>
-    <div class="alt panel"><span>AIRFRAME</span><b data-el="hud-plane">FALCON</b></div>
+    <div class="alt panel"><span>G LOAD</span><b data-el="hud-g">1.0</b><em>G</em></div>
+    <div class="alt panel"><span>AIRFRAME</span><b data-el="hud-plane">MUSTANG</b></div>
+    <div class="systems panel">
+      <div class="sys-head"><span>SYSTEMS</span><b data-el="sys-status">NOMINAL</b></div>
+      <div class="sys-row" data-el="sys-engine"><span>ENG</span><div class="segs"><i></i><i></i><i></i></div></div>
+      <div class="sys-row" data-el="sys-wing"><span>WING</span><div class="segs"><i></i><i></i><i></i></div></div>
+      <div class="sys-row" data-el="sys-tail"><span>TAIL</span><div class="segs"><i></i><i></i><i></i></div></div>
+    </div>
   </div>
   <div class="hud-bottom">
     <div class="hull panel">
@@ -190,6 +205,8 @@ export class UI {
     </svg>
     <div class="hitmark" data-el="hitmark"></div>
   </div>
+  <div class="stall hidden" data-el="stall">STALL</div>
+  <div class="hit-zone" data-el="hit-zone"></div>
   <div class="vignette" data-el="vignette"></div>
   <div class="alerts" data-el="alerts"></div>
   <div class="crosshair-msg hidden" data-el="crosshair-msg">RETURN TO COMBAT AREA</div>
@@ -200,6 +217,7 @@ export class UI {
     <div class="death-kicker">SIGNAL LOST</div>
     <h2>SHOT DOWN</h2>
     <p class="death-by">BY <b data-el="death-by">UNKNOWN</b></p>
+    <div class="death-detail" data-el="death-detail">AIRFRAME DESTROYED</div>
     <div class="death-respawn">REDEPLOY IN <b data-el="death-count">4</b></div>
     <div class="death-btns">
       <button class="btn primary" data-el="redeploy" id="redeploy">REDEPLOY NOW</button>
@@ -347,7 +365,8 @@ export class UI {
           <span class="tier">TIER ${spec.tier}</span>
           <span class="req ${levelOk ? 'ok' : 'no'}">LVL ${spec.level}</span>
         </div>
-        <div class="card-visual">${planeIcon(spec.body, spec.accent)}</div>
+        <div class="card-visual">${planeIcon(spec.body, spec.accent, spec.model.kind === 'prop')}</div>
+        <div class="card-era">${spec.era} <em>${spec.model.kind.toUpperCase()}</em></div>
         <h3>${spec.name}</h3>
         <p class="card-tag">${spec.tagline}</p>
         <div class="card-stats">${statBars(spec)}</div>
@@ -374,8 +393,54 @@ export class UI {
     this.el['hud-reload'].classList.toggle('hidden', !f.reloading);
     const reloadBar = this.el['hud-reload'].querySelector('i') as HTMLElement | null;
     if (reloadBar) reloadBar.style.width = `${Math.round(f.reloadPct * 100)}%`;
-    this.el['hud-plane'].textContent = PLANE_BY_ID[f.plane]?.name.split(' ')[0] || f.plane.toUpperCase();
+    this.el['hud-plane'].textContent = PLANE_BY_ID[f.plane]?.short || f.plane.toUpperCase();
     this.el['hud-ammo'].classList.toggle('low', f.ammo <= 40);
+    this.el['hud-speed'].classList.toggle('stalling', f.stall > 0.12);
+    this.el['hud-g'].textContent = f.gforce.toFixed(1);
+    this.el['hud-g'].classList.toggle('high', f.gforce > 7.5);
+    this.setStall(f.stall);
+  }
+
+  setSystems(sys: { engine: number; wingL: number; wingR: number; tail: number }) {
+    const apply = (key: string, value: number) => {
+      const row = this.el[`sys-${key}`];
+      if (!row) return;
+      row.querySelectorAll('i').forEach((seg, i) => seg.classList.toggle('on', i < value));
+      row.classList.toggle('warn', value > 0 && value < 3);
+      row.classList.toggle('crit', value >= 3);
+    };
+    apply('engine', sys.engine);
+    apply('wing', Math.max(sys.wingL, sys.wingR));
+    apply('tail', sys.tail);
+    const worst = Math.max(sys.engine, sys.wingL, sys.wingR, sys.tail);
+    const status = this.el['sys-status'];
+    status.textContent = worst >= 3 ? 'CRITICAL' : worst > 0 ? 'DAMAGED' : 'NOMINAL';
+    status.classList.toggle('warn', worst > 0 && worst < 3);
+    status.classList.toggle('crit', worst >= 3);
+  }
+
+  setStall(amount: number) {
+    const el = this.el['stall'];
+    const active = amount > 0.12;
+    el.classList.toggle('hidden', !active);
+    el.style.opacity = String(Math.min(1, 0.35 + amount));
+    el.style.transform = `translateX(-50%) scale(${1 + Math.min(0.25, amount * 0.3)})`;
+  }
+
+  updateG(g: number) {
+    const el = this.el['hud-g'];
+    el.textContent = g.toFixed(1);
+    el.classList.toggle('high', g > 7.5);
+  }
+
+  hitZone(label: string, zone: string, x: number, y: number) {
+    const el = this.el['hit-zone'];
+    el.textContent = label;
+    el.className = `hit-zone zone-${zone}`;
+    el.style.left = `${x}px`;
+    el.style.top = `${y - 56}px`;
+    void el.offsetWidth;
+    el.classList.add('on');
   }
 
   setCrosshair(x: number, y: number, visible: boolean) {
@@ -456,10 +521,11 @@ export class UI {
     document.getElementById('connecting')?.classList.add('hidden');
   }
 
-  showDeath(killer: string, plane: string) {
+  showDeath(killer: string, plane: string, detail = 'AIRFRAME DESTROYED') {
     this.screen = 'dead';
     this.hangarReturn = 'dead';
     this.el['death-by'].textContent = killer ? killer.toUpperCase() : 'THE SEA';
+    this.el['death-detail'].textContent = detail;
     this.applyScreen();
     this.setCrosshairMsg(null);
     void plane;

@@ -1205,6 +1205,15 @@ kbd {
   color: rgba(94, 224, 255, 0.4);
 }
 
+.reticle-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+}
+
 .crosshair {
   position: absolute;
   top: 0;

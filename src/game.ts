@@ -4,6 +4,7 @@ import { createPlaneMesh, NameTag, type PlaneMesh } from './scene/models';
 import { UI } from './ui';
 import { Net } from './net';
 import { Sound } from './audio';
+import { Reticle, type ReticleTarget } from './reticle';
 import { PLANES, planeOf, type PlaneSpec } from '../shared/planes';
 import type { Profile, RosterEntry, ServerMsg, SnapshotEntry } from '../shared/protocol';
 import {
@@ -12,12 +13,14 @@ import {
   cross,
   dist,
   dot,
+  len,
   norm,
   qAxis,
   qConj,
   qForward,
   qLookDir,
   qMul,
+  qRight,
   qRotate,
   qRotateTowards,
   qUp,
@@ -132,6 +135,7 @@ export class Game {
   private ui: UI;
   private net = new Net();
   private sound = new Sound();
+  private reticle!: Reticle;
 
   // identity
   private myId = '';
@@ -165,6 +169,7 @@ export class Game {
   private stick = 0;
   private gForce = 1;
   private lastLocalHitAt = 0;
+  private lastKillFlashAt = 0;
   private lastSmokeAt = 0;
   private lastAlarmAt = 0;
 
@@ -217,6 +222,7 @@ export class Game {
     const canvas = document.getElementById('scene') as HTMLCanvasElement;
     this.world = new World(canvas);
     this.ui = new UI(document.getElementById('ui')!);
+    this.reticle = new Reticle(this.ui.reticleCanvas);
 
     this.loadIdentity();
     if (this.profile) {
@@ -454,7 +460,7 @@ export class Game {
         } else if (m.by === this.myId) {
           if (performance.now() - this.lastLocalHitAt > 260) {
             this.ui.hitMarker();
-            this.sound.hit();
+            this.sound.hit(m.zone);
           }
           if (m.zone === 'pilot') this.ui.toast('COCKPIT HIT', 'Instant kill — +300 XP  +$220', 'good');
         }
@@ -615,7 +621,7 @@ export class Game {
     this.ui.setStall(0);
     this.sound.setStall(false);
     this.ui.updateRespawn(RESPAWN_MS / 1000);
-    this.sound.explosion(0.9);
+    this.sound.explosion(1, 0, 0);
     this.explode(this.pos, 1.2);
     this.shake = 1.8;
     void reason;
@@ -751,7 +757,10 @@ export class Game {
     }
     this.explode(m.pos, 1);
     const d = Math.hypot(m.pos[0] - this.pos[0], m.pos[1] - this.pos[1], m.pos[2] - this.pos[2]);
-    if (d < 1200) this.sound.explosion(clamp(1 - d / 1200, 0.1, 1));
+    if (d < 1300) {
+      const { pan, dist: blastDist } = this.soundPos(m.pos);
+      this.sound.explosion(1, pan, blastDist);
+    }
 
     const victim = this.remotes.get(m.victim);
     if (victim) {
@@ -763,6 +772,8 @@ export class Game {
       this.ui.hitMarker(true);
       this.ui.toast(pilotKill ? 'PILOT KILL' : 'ENEMY DOWN', '+300 XP   +$220', 'good');
       this.ui.alert(pilotKill ? 'PILOT KILL +300 XP  +$220' : 'KILL +300 XP  +$220');
+      this.lastKillFlashAt = performance.now();
+      this.lastLocalHitAt = this.lastKillFlashAt;
     }
     if (m.victim === this.myId && this.mode !== 'dead') {
       const detail =
@@ -782,6 +793,8 @@ export class Game {
     const dir = new THREE.Vector3(d[0], d[1], d[2]);
     const spec = planeOf(this.remotes.get(id)?.plane || 'mustang');
     this.spawnBulletMesh(from, dir.multiplyScalar(spec.bulletSpeed + Math.max(0, speed * 0.4)), false, 0);
+    const { pan, dist: shotDist } = this.soundPos(p);
+    if (shotDist < 1400) this.sound.gun(false, pan, shotDist);
   }
 
   // ------------------------------------------------------------------ simulation
@@ -936,15 +949,13 @@ export class Game {
     }
     this.nextShot = now + 1000 / spec.fireRate;
     this.ammo--;
-    const forward = qForward(this.q);
-    // Slight convergence toward the crosshair without letting shots fly sideways.
-    let fireDir = norm(lerpVec(forward, this.aim, 0.38));
-    if (dot(fireDir, forward) < 0.9) fireDir = forward;
+    // Guns are fixed to the airframe: the gun reticle is the true firing line.
+    const fireDir = qForward(this.q);
     const muzzle = add(add(this.pos, scale(fireDir, 7.5)), scale(qUp(this.visualQ), -0.4));
     const vel = add(scale(fireDir, spec.bulletSpeed), this.vel);
     this.spawnBulletMesh(new THREE.Vector3(...muzzle), new THREE.Vector3(...vel), true, spec.dmg);
     this.net.send({ t: 'shot', p: muzzle, d: fireDir });
-    this.sound.gun();
+    this.sound.gun(true, 0, 0);
     this.muzzleAt(muzzle);
     this.shake = Math.min(0.5, this.shake + 0.05);
     if (this.ammo <= 0) this.startReload(now);
@@ -994,7 +1005,7 @@ export class Game {
             this.hitSpark(point);
             this.ui.hitZone(systemsLabel(zone), zone, this.mouseScreen.x, this.mouseScreen.y);
             this.ui.hitMarker();
-            this.sound.hit();
+            this.sound.hit(zone);
             this.lastLocalHitAt = performance.now();
             break;
           }
@@ -1375,14 +1386,125 @@ export class Game {
       }
     }
 
+    if (this.mode === 'playing' && this.ui.state === 'playing' && !this.showScore) {
+      this.updateReticle(now);
+    } else {
+      this.reticle.clear();
+    }
+
     this.world.render();
     requestAnimationFrame((t) => this.loop(t));
+  }
+
+  private soundPos(p: Vec3): { pan: number; dist: number } {
+    const d = sub(p, this.pos);
+    const dd = len(d);
+    const right = qRight(this.visualQ);
+    const pan = dd > 0.5 ? clamp(dot(norm(d), right), -1, 1) : 0;
+    return { pan, dist: dd };
   }
 
   private updateRespawnCountdown(now: number) {
     const left = (this.respawnAtMs - now) / 1000;
     this.ui.updateRespawn(left);
     if (left <= 0) this.requestRespawn(false);
+  }
+
+  // ------------------------------------------------------------------ reticle
+
+  private projectPoint(p: Vec3): { x: number; y: number } | null {
+    const cam = this.world.camera;
+    const v = new THREE.Vector3(p[0], p[1], p[2]);
+    const camDir = new THREE.Vector3();
+    cam.getWorldDirection(camDir);
+    if (v.clone().sub(cam.position).dot(camDir) < 1) return null;
+    v.project(cam);
+    if (v.z > 1) return null;
+    return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight };
+  }
+
+  private remoteVelocity(r: Remote): Vec3 {
+    const s = r.samples;
+    if (s.length >= 2) {
+      const a = s[Math.max(0, s.length - 6)];
+      const b = s[s.length - 1];
+      const dt = (b.t - a.t) / 1000;
+      if (dt > 0.03) {
+        return [(b.p[0] - a.p[0]) / dt, (b.p[1] - a.p[1]) / dt, (b.p[2] - a.p[2]) / dt];
+      }
+    }
+    const last = s[s.length - 1];
+    const q = last?.q;
+    if (!q) return [0, 0, 0];
+    return scale(qForward(q), last.s);
+  }
+
+  private updateReticle(now: number) {
+    if (!this.alive || this.mode !== 'playing' || this.ui.state !== 'playing' || this.showScore) {
+      this.reticle.clear();
+      return;
+    }
+    const forward = qForward(this.q);
+    const gun = this.projectPoint(add(this.pos, scale(forward, 600)));
+
+    let best: { r: Remote; screen: { x: number; y: number }; d: number; score: number } | null = null;
+    for (const r of this.remotes.values()) {
+      if (!r.alive) continue;
+      const rp: Vec3 = [r.pos.x, r.pos.y, r.pos.z];
+      const d = dist(rp, this.pos);
+      if (d > 1300) continue;
+      if (dot(norm(sub(rp, this.pos)), forward) < 0.05) continue;
+      const scr = this.projectPoint(rp);
+      if (!scr) continue;
+      const screenDist = Math.hypot(scr.x - this.mouseScreen.x, scr.y - this.mouseScreen.y);
+      if (screenDist > 320) continue;
+      const score = screenDist + d * 0.05;
+      if (!best || score < best.score) best = { r, screen: scr, d, score };
+    }
+
+    let target: ReticleTarget | null = null;
+    if (best && gun) {
+      const spec = planeOf(this.myPlane);
+      const targetPos: Vec3 = [best.r.pos.x, best.r.pos.y, best.r.pos.z];
+      const targetVel = this.remoteVelocity(best.r);
+      const muzzle = add(this.pos, scale(forward, 7));
+      const rel = sub(targetPos, muzzle);
+      const v = sub(targetVel, this.vel);
+      const s = spec.bulletSpeed;
+      const a = dot(v, v) - s * s;
+      const b = 2 * dot(rel, v);
+      const c = dot(rel, rel);
+      let flight = Math.sqrt(c) / s;
+      const disc = b * b - 4 * a * c;
+      if (Math.abs(a) > 0.001 && disc >= 0) {
+        const t1 = (-b - Math.sqrt(disc)) / (2 * a);
+        const t2 = (-b + Math.sqrt(disc)) / (2 * a);
+        const positive = [t1, t2].filter((x) => x > 0.02);
+        if (positive.length) flight = Math.min(...positive);
+      }
+      flight = clamp(flight, 0, 3);
+      const leadWorld: Vec3 = add(targetPos, scale(targetVel, flight));
+      const leadScreen = this.projectPoint(leadWorld);
+      const aligned = !!leadScreen && best.d < 1050 && Math.hypot(leadScreen.x - gun.x, leadScreen.y - gun.y) < 30;
+      target = {
+        id: best.r.id,
+        screen: best.screen,
+        lead: leadScreen,
+        name: best.r.name,
+        dist: best.d,
+        aligned,
+        bot: best.r.bot,
+      };
+    }
+
+    const sinceHit = now - this.lastLocalHitAt;
+    const hit = sinceHit >= 0 && sinceHit < 220 ? 1 - sinceHit / 220 : 0;
+    this.reticle.draw({
+      gun,
+      target,
+      hit,
+      kill: now - this.lastKillFlashAt < 320,
+    });
   }
 
   // ------------------------------------------------------------------ models

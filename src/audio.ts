@@ -1,32 +1,54 @@
 import type { PlaneKind } from '../shared/planes';
+import type { HitZone } from '../shared/damage';
+
+const SR = 44100;
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+const pick = <T,>(arr: T[]): T | undefined => arr[Math.floor(Math.random() * arr.length)];
+const tanhCurve = (amount: number) => {
+  const n = 1024;
+  const curve = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = ((i * 2) / n - 1) * 3;
+    curve[i] = Math.tanh(x * amount) / Math.tanh(amount);
+  }
+  return curve;
+};
 
 /**
- * Procedural combat audio: layered engine (prop or turbine), wind, cannon,
- * explosions through a small convolution reverb, hit pings, stall horn and
- * damage alarms. Everything is synthesised at runtime.
+ * Layered, pre-rendered combat audio. Engine loops and weapon one-shots are
+ * synthesised into buffers with an OfflineAudioContext, then played back with
+ * RPM, distance, low-pass and stereo pan processing. Explosions and distant
+ * gunfire travel at the speed of sound and lose their highs over distance.
  */
 export class Sound {
-  private ctx: AudioContext | null = null;
-  private master: GainNode | null = null;
-  private comp: DynamicsCompressorNode | null = null;
-  private reverb: ConvolverNode | null = null;
-  private reverbSend: GainNode | null = null;
-  private noise: AudioBuffer | null = null;
+  ctx: AudioContext | null = null;
   muted = false;
 
-  private engineType: PlaneKind | null = null;
-  private engineNodes: AudioNode[] = [];
+  private master: GainNode | null = null;
+  private comp: DynamicsCompressorNode | null = null;
+  private reverbSend: GainNode | null = null;
+  private noise: AudioBuffer | null = null;
+
+  private buffers = {
+    propLoop: null as AudioBuffer | null,
+    jetLoop: null as AudioBuffer | null,
+    windLoop: null as AudioBuffer | null,
+    guns: [] as AudioBuffer[],
+    explosions: [] as AudioBuffer[],
+    hits: {} as Record<string, AudioBuffer>,
+    hurt: null as AudioBuffer | null,
+  };
+  private ready = false;
+
+  private kind: PlaneKind | null = null;
+  private engineSrc: AudioBufferSourceNode | null = null;
   private engineGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
-  private engineOscA: OscillatorNode | null = null;
-  private engineOscB: OscillatorNode | null = null;
-  private turbine: OscillatorNode | null = null;
-  private turbineGain: GainNode | null = null;
-  private chopGain: GainNode | null = null;
-  private chopLfo: OscillatorNode | null = null;
+
   private windGain: GainNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
   private stallGain: GainNode | null = null;
-  private stallOsc: OscillatorNode | null = null;
+  private buffetGain: GainNode | null = null;
 
   init() {
     if (this.ctx) {
@@ -39,51 +61,56 @@ export class Sound {
     this.ctx = ctx;
 
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -16;
-    comp.knee.value = 18;
-    comp.ratio.value = 7;
-    comp.attack.value = 0.003;
+    comp.threshold.value = -12;
+    comp.knee.value = 14;
+    comp.ratio.value = 4;
+    comp.attack.value = 0.004;
     comp.release.value = 0.22;
     comp.connect(ctx.destination);
     this.comp = comp;
 
     const master = ctx.createGain();
-    master.gain.value = this.muted ? 0 : 0.72;
+    master.gain.value = this.muted ? 0 : 0.78;
     master.connect(comp);
     this.master = master;
 
-    // Small synthetic hall for explosions and rewards.
-    const len = Math.floor(ctx.sampleRate * 1.4);
+    // A short outdoor space for explosions and distant shots.
+    const len = Math.floor(ctx.sampleRate * 1.9);
     const impulse = ctx.createBuffer(2, len, ctx.sampleRate);
     for (let ch = 0; ch < 2; ch++) {
       const d = impulse.getChannelData(ch);
+      let lp = 0;
       for (let i = 0; i < len; i++) {
         const t = i / len;
-        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, 2.6) * 0.7;
+        const pre = i < ctx.sampleRate * 0.02 ? 0 : 1;
+        lp = lp * 0.6 + (Math.random() * 2 - 1) * 0.4;
+        d[i] = lp * Math.pow(1 - t, 2.4) * pre * 0.8;
       }
     }
     const conv = ctx.createConvolver();
     conv.buffer = impulse;
     const wet = ctx.createGain();
-    wet.gain.value = 0.3;
+    wet.gain.value = 0.26;
     conv.connect(wet);
     wet.connect(master);
-    this.reverb = conv;
     const send = ctx.createGain();
     send.gain.value = 1;
     send.connect(conv);
     this.reverbSend = send;
 
-    // Shared white noise
-    const nlen = Math.floor(ctx.sampleRate * 2);
-    const buf = ctx.createBuffer(1, nlen, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < nlen; i++) data[i] = Math.random() * 2 - 1;
-    this.noise = buf;
-
+    this.noise = this.loopify(this.makeNoiseBuffer(ctx, 3, 1));
     this.buildWind();
+    this.buildBuffet();
     this.buildStallHorn();
+    void this.prerender();
   }
+
+  setMuted(m: boolean) {
+    this.muted = m;
+    if (this.master && this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.78, this.ctx.currentTime, 0.04);
+  }
+
+  // ------------------------------------------------------------ live layers
 
   private buildWind() {
     const ctx = this.ctx!;
@@ -91,17 +118,44 @@ export class Sound {
     const src = ctx.createBufferSource();
     src.buffer = this.noise;
     src.loop = true;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = 1200;
-    bp.Q.value = 0.5;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 1100;
+    f.Q.value = 0.45;
     const g = ctx.createGain();
     g.gain.value = 0;
-    src.connect(bp);
-    bp.connect(g);
+    src.connect(f);
+    f.connect(g);
     g.connect(this.master);
     src.start();
+    this.windFilter = f;
     this.windGain = g;
+  }
+
+  private buildBuffet() {
+    const ctx = this.ctx!;
+    if (!this.noise || !this.master) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 170;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 13;
+    const depth = ctx.createGain();
+    depth.gain.value = 0.018;
+    lfo.connect(depth);
+    depth.connect(g.gain);
+    lfo.start();
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.master);
+    src.start();
+    this.buffetGain = g;
   }
 
   private buildStallHorn() {
@@ -112,375 +166,719 @@ export class Sound {
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
     bp.frequency.value = 620;
-    bp.Q.value = 1.6;
+    bp.Q.value = 3.5;
     const a = ctx.createOscillator();
     a.type = 'square';
-    a.frequency.value = 360;
+    a.frequency.value = 355;
     const b = ctx.createOscillator();
     b.type = 'square';
-    b.frequency.value = 545;
-    const am = ctx.createOscillator();
-    am.type = 'sine';
-    am.frequency.value = 11;
-    const amGain = ctx.createGain();
-    amGain.gain.value = 0.012;
-    am.connect(amGain);
-    amGain.connect(g.gain);
+    b.frequency.value = 540;
+    const trem = ctx.createOscillator();
+    trem.type = 'sine';
+    trem.frequency.value = 9.5;
+    const tremDepth = ctx.createGain();
+    tremDepth.gain.value = 0.008;
+    trem.connect(tremDepth);
+    tremDepth.connect(g.gain);
     a.connect(bp);
     b.connect(bp);
     bp.connect(g);
     g.connect(this.master);
     a.start();
     b.start();
-    am.start();
+    trem.start();
     this.stallGain = g;
-    this.stallOsc = a;
   }
 
-  private buildEngine(type: PlaneKind) {
-    const ctx = this.ctx!;
-    if (!this.master) return;
-    this.teardownEngine();
-    const bus = ctx.createGain();
-    bus.gain.value = 0;
-    bus.connect(this.master);
-    this.engineGain = bus;
-    this.engineType = type;
+  // ------------------------------------------------------------ pre-render
 
-    if (type === 'prop') {
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 420;
-      lp.Q.value = 1.1;
-      lp.connect(bus);
-      this.engineFilter = lp;
-      const a = ctx.createOscillator();
-      a.type = 'sawtooth';
-      a.frequency.value = 62;
-      const ag = ctx.createGain();
-      ag.gain.value = 0.16;
-      a.connect(ag);
-      ag.connect(lp);
-      a.start();
-      const b = ctx.createOscillator();
-      b.type = 'sine';
-      b.frequency.value = 31;
-      const bg = ctx.createGain();
-      bg.gain.value = 0.14;
-      b.connect(bg);
-      bg.connect(lp);
-      b.start();
-      this.engineOscA = a;
-      this.engineOscB = b;
-
-      // Prop chopper: gated noise at blade-pass frequency.
-      if (this.noise) {
-        const src = ctx.createBufferSource();
-        src.buffer = this.noise;
-        src.loop = true;
-        const bp = ctx.createBiquadFilter();
-        bp.type = 'bandpass';
-        bp.frequency.value = 950;
-        bp.Q.value = 0.9;
-        const chop = ctx.createGain();
-        chop.gain.value = 0.035;
-        const lfo = ctx.createOscillator();
-        lfo.type = 'sine';
-        lfo.frequency.value = 34;
-        const depth = ctx.createGain();
-        depth.gain.value = 0.03;
-        lfo.connect(depth);
-        depth.connect(chop.gain);
-        src.connect(bp);
-        bp.connect(chop);
-        chop.connect(bus);
-        src.start();
-        lfo.start();
-        this.chopGain = chop;
-        this.chopLfo = lfo;
-        this.engineNodes.push(src, lfo);
+  private async prerender() {
+    try {
+      const prop = await this.renderPropLoop();
+      const jet = await this.renderJetLoop();
+      const wind = await this.renderWindLoop();
+      const guns: AudioBuffer[] = [];
+      for (let i = 0; i < 5; i++) guns.push(await this.renderGun(i));
+      const explosions: AudioBuffer[] = [];
+      for (let i = 0; i < 3; i++) explosions.push(await this.renderExplosion(i));
+      const hits: Record<string, AudioBuffer> = {};
+      for (const zone of ['wing', 'engine', 'pilot', 'tail', 'fuselage'] as HitZone[]) {
+        hits[zone] = await this.renderHit(zone);
       }
-    } else {
-      const lp = ctx.createBiquadFilter();
+      const hurt = await this.renderHurt();
+      if (!this.ctx) return;
+      this.buffers.propLoop = prop;
+      this.buffers.jetLoop = jet;
+      this.buffers.windLoop = wind;
+      this.buffers.guns = guns;
+      this.buffers.explosions = explosions;
+      this.buffers.hits = hits;
+      this.buffers.hurt = hurt;
+      this.ready = true;
+      if (this.kind) this.ensureEngine(this.kind);
+    } catch (err) {
+      console.warn('[skyduel] audio render failed', err);
+    }
+  }
+
+  private async renderBuffer(duration: number, build: (c: OfflineAudioContext) => void): Promise<AudioBuffer> {
+    const c = new OfflineAudioContext(2, Math.ceil(duration * SR), SR);
+    build(c);
+    return c.startRendering();
+  }
+
+  private makeNoiseBuffer(c: BaseAudioContext, seconds: number, channels = 2): AudioBuffer {
+    const buf = c.createBuffer(channels, Math.ceil(seconds * SR), SR);
+    for (let ch = 0; ch < channels; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    return buf;
+  }
+
+  private normalize(buf: AudioBuffer, peak = 0.9): AudioBuffer {
+    let max = 0;
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < d.length; i++) max = Math.max(max, Math.abs(d[i]));
+    }
+    if (max > 0.0001) {
+      const k = peak / max;
+      for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+        const d = buf.getChannelData(ch);
+        for (let i = 0; i < d.length; i++) d[i] *= k;
+      }
+    }
+    return buf;
+  }
+
+  private loopify(buf: AudioBuffer): AudioBuffer {
+    if (!this.ctx) return buf;
+    const fade = Math.floor(buf.sampleRate * 0.08);
+    const len = buf.length - fade;
+    if (len <= 0) return buf;
+    const out = this.ctx.createBuffer(buf.numberOfChannels, len, buf.sampleRate);
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const src = buf.getChannelData(ch);
+      const dst = out.getChannelData(ch);
+      dst.set(src.subarray(0, len));
+      for (let i = 0; i < fade; i++) {
+        const w = i / fade;
+        dst[i] = src[i] * w + src[len + i] * (1 - w);
+      }
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------ loops
+
+  private async renderPropLoop(): Promise<AudioBuffer> {
+    const buf = await this.renderBuffer(4.2, (c) => {
+      const out = c.createGain();
+      out.gain.value = 0.8;
+      out.connect(c.destination);
+      const shaper = c.createWaveShaper();
+      shaper.curve = tanhCurve(1.8);
+      shaper.connect(out);
+      const lp = c.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = 900;
-      lp.Q.value = 0.7;
-      lp.connect(bus);
-      this.engineFilter = lp;
-      if (this.noise) {
-        const src = ctx.createBufferSource();
-        src.buffer = this.noise;
-        src.loop = true;
-        const g = ctx.createGain();
-        g.gain.value = 0.2;
-        src.connect(g);
+      lp.frequency.value = 1300;
+      lp.Q.value = 0.8;
+      lp.connect(shaper);
+
+      const harmonics = [1, 2, 3, 4, 5, 6, 8, 10, 12];
+      const amps = [1, 0.6, 0.4, 0.25, 0.16, 0.11, 0.06, 0.04, 0.02];
+      harmonics.forEach((h, i) => {
+        const o = c.createOscillator();
+        o.type = 'sawtooth';
+        o.frequency.value = 36 * h + (Math.random() - 0.5) * 0.5;
+        const g = c.createGain();
+        g.gain.value = 0.085 * amps[i];
+        o.connect(g);
         g.connect(lp);
-        src.start();
-        this.engineNodes.push(src);
-      }
-      const sub = ctx.createOscillator();
+        o.start(0);
+      });
+
+      const sub = c.createOscillator();
       sub.type = 'sine';
-      sub.frequency.value = 58;
-      const sg = ctx.createGain();
-      sg.gain.value = 0.14;
+      sub.frequency.value = 18;
+      const sg = c.createGain();
+      sg.gain.value = 0.22;
       sub.connect(sg);
-      sg.connect(bus);
-      sub.start();
-      this.engineOscB = sub;
+      sg.connect(out);
+      sub.start(0);
 
-      const whine = ctx.createOscillator();
-      whine.type = 'sine';
-      whine.frequency.value = 1500;
-      const wg = ctx.createGain();
-      wg.gain.value = 0.02;
-      whine.connect(wg);
-      wg.connect(bus);
-      whine.start();
-      this.turbine = whine;
-      this.turbineGain = wg;
-
-      // Afterburner roar for the top of the throttle range.
-      if (this.noise) {
-        const src = ctx.createBufferSource();
-        src.buffer = this.noise;
+      // Two decorrelated prop-wash noise layers.
+      for (const pan of [-0.55, 0.55]) {
+        const src = c.createBufferSource();
+        src.buffer = this.makeNoiseBuffer(c, 4.2, 1);
         src.loop = true;
-        const bp = ctx.createBiquadFilter();
+        const bp = c.createBiquadFilter();
         bp.type = 'bandpass';
-        bp.frequency.value = 260;
-        bp.Q.value = 0.8;
-        const g = ctx.createGain();
-        g.gain.value = 0.05;
+        bp.frequency.value = 700 + Math.random() * 300;
+        bp.Q.value = 0.9;
+        const g = c.createGain();
+        g.gain.value = 0.1;
+        const am = c.createGain();
+        am.gain.value = 0.65;
+        const lfo = c.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.value = 57 + pan * 3;
+        const depth = c.createGain();
+        depth.gain.value = 0.33;
+        lfo.connect(depth);
+        depth.connect(am.gain);
+        lfo.start(0);
+        const p = c.createStereoPanner();
+        p.pan.value = pan;
         src.connect(bp);
         bp.connect(g);
-        g.connect(bus);
-        src.start();
-        this.engineNodes.push(src);
+        g.connect(am);
+        am.connect(p);
+        p.connect(out);
+        src.start(0);
       }
+
+      // Slow radial-engine lope.
+      const lope = c.createOscillator();
+      lope.type = 'sine';
+      lope.frequency.value = 6.2;
+      const lopeGain = c.createGain();
+      lopeGain.gain.value = 0.07;
+      lope.connect(lopeGain);
+      lopeGain.connect(out.gain);
+      lope.start(0);
+    });
+    return this.loopify(this.normalize(buf, 0.85));
+  }
+
+  private async renderJetLoop(): Promise<AudioBuffer> {
+    const buf = await this.renderBuffer(4.2, (c) => {
+      const out = c.createGain();
+      out.gain.value = 0.8;
+      out.connect(c.destination);
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 2400;
+      lp.Q.value = 0.7;
+      lp.connect(out);
+
+      // Broadband core roar
+      for (const pan of [-0.35, 0.35]) {
+        const src = c.createBufferSource();
+        src.buffer = this.makeNoiseBuffer(c, 4.2, 1);
+        src.loop = true;
+        const bp = c.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 650 + Math.random() * 200;
+        bp.Q.value = 0.5;
+        const g = c.createGain();
+        g.gain.value = 0.22;
+        const p = c.createStereoPanner();
+        p.pan.value = pan;
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(p);
+        p.connect(lp);
+        src.start(0);
+      }
+
+      // Turbine whine with a slight vibrato
+      [1080, 2160, 3240].forEach((f, i) => {
+        const o = c.createOscillator();
+        o.type = 'sine';
+        o.frequency.value = f;
+        const g = c.createGain();
+        g.gain.value = 0.035 / (i + 1);
+        const vib = c.createOscillator();
+        vib.type = 'sine';
+        vib.frequency.value = 4.2 + i;
+        const vg = c.createGain();
+        vg.gain.value = 2 + i * 2;
+        vib.connect(vg);
+        vg.connect(o.frequency);
+        vib.start(0);
+        o.connect(g);
+        g.connect(lp);
+        o.start(0);
+      });
+
+      // Sub rumble
+      for (const [f, a] of [
+        [42, 0.2],
+        [84, 0.08],
+        [126, 0.04],
+      ] as const) {
+        const o = c.createOscillator();
+        o.type = 'sine';
+        o.frequency.value = f;
+        const g = c.createGain();
+        g.gain.value = a;
+        o.connect(g);
+        g.connect(out);
+        o.start(0);
+      }
+
+      // Afterburner hiss
+      const hiss = c.createBufferSource();
+      hiss.buffer = this.makeNoiseBuffer(c, 4.2, 1);
+      hiss.loop = true;
+      const hp = c.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 3800;
+      const hg = c.createGain();
+      hg.gain.value = 0.035;
+      hiss.connect(hp);
+      hp.connect(hg);
+      hg.connect(out);
+      hiss.start(0);
+    });
+    return this.loopify(this.normalize(buf, 0.85));
+  }
+
+  private async renderWindLoop(): Promise<AudioBuffer> {
+    const buf = await this.renderBuffer(3, (c) => {
+      const out = c.createGain();
+      out.gain.value = 0.7;
+      out.connect(c.destination);
+      for (const pan of [-0.7, 0.7]) {
+        const src = c.createBufferSource();
+        src.buffer = this.makeNoiseBuffer(c, 3, 1);
+        src.loop = true;
+        const bp = c.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 900 + Math.random() * 500;
+        bp.Q.value = 0.4;
+        const g = c.createGain();
+        g.gain.value = 0.5;
+        const p = c.createStereoPanner();
+        p.pan.value = pan;
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(p);
+        p.connect(out);
+        src.start(0);
+      }
+    });
+    return this.loopify(this.normalize(buf, 0.9));
+  }
+
+  // ------------------------------------------------------------ one-shots
+
+  private async renderGun(seed: number): Promise<AudioBuffer> {
+    const dur = 0.55;
+    const buf = await this.renderBuffer(dur, (c) => {
+      const detune = 0.92 + seed * 0.035 + Math.random() * 0.03;
+      const out = c.createGain();
+      out.gain.value = 0.9;
+      out.connect(c.destination);
+
+      const crack = c.createBufferSource();
+      crack.buffer = this.makeNoiseBuffer(c, dur, 1);
+      const hp = c.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 1500 * detune;
+      const cg = c.createGain();
+      cg.gain.setValueAtTime(0.7, 0);
+      cg.gain.exponentialRampToValueAtTime(0.0001, 0.07);
+      crack.connect(hp);
+      hp.connect(cg);
+      cg.connect(out);
+      crack.start(0);
+
+      const boom = c.createOscillator();
+      boom.type = 'sine';
+      boom.frequency.setValueAtTime(165 * detune, 0);
+      boom.frequency.exponentialRampToValueAtTime(44, 0.14);
+      const bg = c.createGain();
+      bg.gain.setValueAtTime(0.75, 0);
+      bg.gain.exponentialRampToValueAtTime(0.0001, 0.16);
+      boom.connect(bg);
+      bg.connect(out);
+      boom.start(0);
+      boom.stop(0.18);
+
+      const body = c.createBufferSource();
+      body.buffer = this.makeNoiseBuffer(c, dur, 1);
+      const bl = c.createBiquadFilter();
+      bl.type = 'lowpass';
+      bl.frequency.value = 650;
+      const bg2 = c.createGain();
+      bg2.gain.setValueAtTime(0.4, 0.005);
+      bg2.gain.exponentialRampToValueAtTime(0.0001, 0.24);
+      body.connect(bl);
+      bl.connect(bg2);
+      bg2.connect(out);
+      body.start(0);
+
+      const ping = c.createOscillator();
+      ping.type = 'triangle';
+      ping.frequency.setValueAtTime(2100 * detune, 0);
+      ping.frequency.exponentialRampToValueAtTime(900, 0.06);
+      const pg = c.createGain();
+      pg.gain.setValueAtTime(0.09, 0);
+      pg.gain.exponentialRampToValueAtTime(0.0001, 0.08);
+      ping.connect(pg);
+      pg.connect(out);
+      ping.start(0);
+      ping.stop(0.09);
+    });
+    return this.normalize(buf, 0.85);
+  }
+
+  private async renderExplosion(seed: number): Promise<AudioBuffer> {
+    const dur = 2.4;
+    const buf = await this.renderBuffer(dur, (c) => {
+      const out = c.createGain();
+      out.gain.value = 0.95;
+      out.connect(c.destination);
+      const detune = 0.9 + seed * 0.08;
+
+      const boom = c.createOscillator();
+      boom.type = 'sine';
+      boom.frequency.setValueAtTime(92 * detune, 0);
+      boom.frequency.exponentialRampToValueAtTime(24, 1.1);
+      const bg = c.createGain();
+      bg.gain.setValueAtTime(0.9, 0);
+      bg.gain.exponentialRampToValueAtTime(0.0001, 1.5);
+      boom.connect(bg);
+      bg.connect(out);
+      boom.start(0);
+      boom.stop(1.6);
+
+      const blast = c.createBufferSource();
+      blast.buffer = this.makeNoiseBuffer(c, dur, 1);
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1300, 0);
+      lp.frequency.exponentialRampToValueAtTime(70, 1.4);
+      const blg = c.createGain();
+      blg.gain.setValueAtTime(0.8, 0);
+      blg.gain.exponentialRampToValueAtTime(0.0001, 1.7);
+      blast.connect(lp);
+      lp.connect(blg);
+      blg.connect(out);
+      blast.start(0);
+
+      // Debris crackle
+      for (let i = 0; i < 9; i++) {
+        const at = 0.06 + Math.random() * 1.2;
+        const len = 0.03 + Math.random() * 0.06;
+        const src = c.createBufferSource();
+        src.buffer = this.makeNoiseBuffer(c, len, 1);
+        const bp = c.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 900 + Math.random() * 2600;
+        const g = c.createGain();
+        g.gain.setValueAtTime(0, at);
+        g.gain.linearRampToValueAtTime(0.2 * (1 - at / 1.6), at + 0.005);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(out);
+        src.start(at);
+      }
+
+      const rumble = c.createBufferSource();
+      rumble.buffer = this.makeNoiseBuffer(c, dur, 1);
+      const rl = c.createBiquadFilter();
+      rl.type = 'lowpass';
+      rl.frequency.value = 180;
+      const rg = c.createGain();
+      rg.gain.setValueAtTime(0.4, 0.1);
+      rg.gain.exponentialRampToValueAtTime(0.0001, 2.1);
+      rumble.connect(rl);
+      rl.connect(rg);
+      rg.connect(out);
+      rumble.start(0);
+    });
+    return this.normalize(buf, 0.92);
+  }
+
+  private async renderHit(zone: HitZone): Promise<AudioBuffer> {
+    const dur = 0.45;
+    const buf = await this.renderBuffer(dur, (c) => {
+      const out = c.createGain();
+      out.gain.value = 0.9;
+      out.connect(c.destination);
+      const noise = c.createBufferSource();
+      noise.buffer = this.makeNoiseBuffer(c, dur, 1);
+
+      if (zone === 'engine') {
+        const o = c.createOscillator();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(130, 0);
+        o.frequency.exponentialRampToValueAtTime(40, 0.25);
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.7, 0);
+        g.gain.exponentialRampToValueAtTime(0.0001, 0.3);
+        o.connect(g);
+        g.connect(out);
+        o.start(0);
+        o.stop(0.32);
+        const lp = c.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 500;
+        const ng = c.createGain();
+        ng.gain.setValueAtTime(0.5, 0);
+        ng.gain.exponentialRampToValueAtTime(0.0001, 0.25);
+        noise.connect(lp);
+        lp.connect(ng);
+        ng.connect(out);
+        noise.start(0);
+      } else if (zone === 'pilot') {
+        const hp = c.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 2400;
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.5, 0);
+        g.gain.exponentialRampToValueAtTime(0.0001, 0.18);
+        noise.connect(hp);
+        hp.connect(g);
+        g.connect(out);
+        noise.start(0);
+        for (const f of [3200, 4100]) {
+          const o = c.createOscillator();
+          o.type = 'triangle';
+          o.frequency.value = f;
+          const og = c.createGain();
+          og.gain.setValueAtTime(0.1, 0);
+          og.gain.exponentialRampToValueAtTime(0.0001, 0.14);
+          o.connect(og);
+          og.connect(out);
+          o.start(0);
+          o.stop(0.15);
+        }
+      } else {
+        // Metallic airframe hit
+        const pingFreq = zone === 'wing' ? 1900 : zone === 'tail' ? 1500 : 2300;
+        for (const [f, g] of [
+          [pingFreq, 0.18],
+          [pingFreq * 1.53, 0.1],
+          [pingFreq * 2.1, 0.05],
+        ] as const) {
+          const o = c.createOscillator();
+          o.type = 'triangle';
+          o.frequency.setValueAtTime(f, 0);
+          o.frequency.exponentialRampToValueAtTime(f * 0.8, 0.16);
+          const og = c.createGain();
+          og.gain.setValueAtTime(g, 0);
+          og.gain.exponentialRampToValueAtTime(0.0001, 0.2);
+          o.connect(og);
+          og.connect(out);
+          o.start(0);
+          o.stop(0.22);
+        }
+        const bp = c.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 3000;
+        const ng = c.createGain();
+        ng.gain.setValueAtTime(0.25, 0);
+        ng.gain.exponentialRampToValueAtTime(0.0001, 0.06);
+        noise.connect(bp);
+        bp.connect(ng);
+        ng.connect(out);
+        noise.start(0);
+      }
+    });
+    return this.normalize(buf, 0.85);
+  }
+
+  private async renderHurt(): Promise<AudioBuffer> {
+    const buf = await this.renderBuffer(0.8, (c) => {
+      const out = c.createGain();
+      out.gain.value = 0.9;
+      out.connect(c.destination);
+      const noise = c.createBufferSource();
+      noise.buffer = this.makeNoiseBuffer(c, 0.8, 1);
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(700, 0);
+      lp.frequency.exponentialRampToValueAtTime(120, 0.5);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.7, 0);
+      g.gain.exponentialRampToValueAtTime(0.0001, 0.6);
+      noise.connect(lp);
+      lp.connect(g);
+      g.connect(out);
+      noise.start(0);
+      const o = c.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(110, 0);
+      o.frequency.exponentialRampToValueAtTime(38, 0.5);
+      const og = c.createGain();
+      og.gain.setValueAtTime(0.6, 0);
+      og.gain.exponentialRampToValueAtTime(0.0001, 0.55);
+      o.connect(og);
+      og.connect(out);
+      o.start(0);
+      o.stop(0.6);
+    });
+    return this.normalize(buf, 0.9);
+  }
+
+  // ------------------------------------------------------------ playback
+
+  private playBuffer(
+    buf: AudioBuffer | null | undefined,
+    opts: { gain?: number; rate?: number; pan?: number; delay?: number; lowpass?: number; reverb?: number } = {},
+  ) {
+    const ctx = this.ctx;
+    if (!buf || !ctx || !this.master) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = opts.rate ?? 1;
+    let node: AudioNode = src;
+    if (opts.lowpass && opts.lowpass < 18000) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = opts.lowpass;
+      node.connect(f);
+      node = f;
+    }
+    const g = ctx.createGain();
+    g.gain.value = opts.gain ?? 1;
+    node.connect(g);
+    let out: AudioNode = g;
+    if (opts.pan) {
+      const p = ctx.createStereoPanner();
+      p.pan.value = clamp(opts.pan, -1, 1);
+      out.connect(p);
+      out = p;
+    }
+    out.connect(this.master);
+    if (opts.reverb && this.reverbSend) {
+      const send = ctx.createGain();
+      send.gain.value = opts.reverb;
+      out.connect(send);
+      send.connect(this.reverbSend);
+    }
+    src.start(ctx.currentTime + (opts.delay ?? 0));
+  }
+
+  gun(own = true, pan = 0, dist = 0) {
+    if (!this.ready) return;
+    const buf = pick(this.buffers.guns);
+    const vol = own ? 0.62 : clamp(0.55 / (1 + dist / 240), 0.02, 0.42);
+    this.playBuffer(buf, {
+      gain: vol,
+      rate: 0.93 + Math.random() * 0.15,
+      pan,
+      delay: own ? 0 : Math.min(0.6, dist / 343),
+      lowpass: own ? 18000 : clamp(9000 / (1 + dist / 450), 700, 9000),
+      reverb: own ? 0.06 : 0.14,
+    });
+    if (own) {
+      const thump = this.buffers.hits.fuselage;
+      this.playBuffer(thump, { gain: 0.16, rate: 0.7, lowpass: 700, reverb: 0.04 });
     }
   }
 
-  private teardownEngine() {
-    for (const n of this.engineNodes) {
-      try {
-        (n as OscillatorNode).stop?.();
-      } catch {}
-      try {
-        n.disconnect();
-      } catch {}
-    }
-    this.engineNodes = [];
-    for (const o of [this.engineOscA, this.engineOscB, this.turbine, this.chopLfo]) {
-      try {
-        o?.stop();
-      } catch {}
-      try {
-        o?.disconnect();
-      } catch {}
-    }
-    try {
-      this.engineGain?.disconnect();
-      this.engineFilter?.disconnect();
-    } catch {}
-    this.engineOscA = null;
-    this.engineOscB = null;
-    this.turbine = null;
-    this.turbineGain = null;
-    this.chopGain = null;
-    this.chopLfo = null;
-    this.engineFilter = null;
-    this.engineGain = null;
-    this.engineType = null;
+  explosion(volume = 1, pan = 0, dist = 0) {
+    if (!this.ready) return;
+    const buf = pick(this.buffers.explosions);
+    const vol = clamp(volume / (1 + dist / 190), 0.03, 1);
+    this.playBuffer(buf, {
+      gain: vol,
+      rate: 0.9 + Math.random() * 0.18,
+      pan,
+      delay: Math.min(0.8, dist / 343),
+      lowpass: clamp(14000 / (1 + dist / 320), 420, 14000),
+      reverb: 0.4,
+    });
   }
 
-  setMuted(m: boolean) {
-    this.muted = m;
-    if (this.master && this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.72, this.ctx.currentTime, 0.04);
+  hit(zone: HitZone = 'fuselage') {
+    if (!this.ready) return;
+    const buf = this.buffers.hits[zone] ?? this.buffers.hits.fuselage;
+    this.playBuffer(buf, { gain: 0.4, rate: 0.94 + Math.random() * 0.12, lowpass: 9000, reverb: 0.06 });
+  }
+
+  hurt() {
+    if (!this.ready) return;
+    this.playBuffer(this.buffers.hurt, { gain: 0.58, rate: 0.96 + Math.random() * 0.08 });
+  }
+
+  setStall(active: boolean) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.stallGain?.gain.setTargetAtTime(active ? 0.028 : 0, t, active ? 0.03 : 0.12);
+    this.buffetGain?.gain.setTargetAtTime(active ? 0.055 : 0, t, 0.12);
   }
 
   updateEngine(throttle: number, speed: number, maxSpeed: number, alive: boolean, kind: PlaneKind) {
     if (!this.ctx) return;
-    if (this.engineType !== kind) this.buildEngine(kind);
-    if (!this.engineGain) return;
+    if (this.ready && alive) this.ensureEngine(kind);
     const t = this.ctx.currentTime;
-    const ratio = Math.min(1.45, speed / Math.max(1, maxSpeed));
-    const live = alive ? 1 : 0;
-    const throttleN = Math.max(0, Math.min(1, throttle));
-    const power = (0.25 + throttleN * 0.75) * (0.35 + ratio * 0.75) * live;
-    this.engineGain.gain.setTargetAtTime(0.55 * power, t, 0.12);
-    if (kind === 'prop') {
-      if (this.engineOscA) this.engineOscA.frequency.setTargetAtTime(52 + ratio * 62 + throttleN * 10, t, 0.15);
-      if (this.engineOscB) this.engineOscB.frequency.setTargetAtTime(26 + ratio * 30, t, 0.15);
-      if (this.engineFilter) this.engineFilter.frequency.setTargetAtTime(300 + ratio * 700, t, 0.12);
-      if (this.chopLfo) this.chopLfo.frequency.setTargetAtTime(22 + ratio * 38, t, 0.15);
-      if (this.chopGain) this.chopGain.gain.setTargetAtTime(0.012 + ratio * 0.045, t, 0.1);
-    } else {
-      if (this.engineOscB) this.engineOscB.frequency.setTargetAtTime(44 + ratio * 44, t, 0.18);
-      if (this.turbine) this.turbine.frequency.setTargetAtTime(850 + ratio * 1450, t, 0.18);
-      if (this.turbineGain) this.turbineGain.gain.setTargetAtTime(0.01 + ratio * 0.03, t, 0.15);
-      if (this.engineFilter) this.engineFilter.frequency.setTargetAtTime(500 + ratio * 1300, t, 0.15);
+    const ratio = clamp(speed / Math.max(1, maxSpeed), 0, 1.4);
+    const th = clamp(throttle, 0, 1);
+
+    if (this.engineSrc && this.engineGain && this.engineFilter) {
+      const rate = kind === 'prop' ? 0.7 + ratio * 0.55 + th * 0.1 : 0.78 + ratio * 0.42 + th * 0.16;
+      this.engineSrc.playbackRate.setTargetAtTime(rate, t, 0.35);
+      this.engineGain.gain.setTargetAtTime(alive ? (0.32 + th * 0.5) * (0.6 + ratio * 0.4) : 0, t, 0.18);
+      this.engineFilter.frequency.setTargetAtTime(450 + ratio * 1900 + th * 800, t, 0.25);
     }
-    if (this.windGain) this.windGain.gain.setTargetAtTime(Math.pow(ratio, 2.2) * 0.12 * live, t, 0.2);
+    if (this.windGain && this.windFilter) {
+      this.windGain.gain.setTargetAtTime(alive ? Math.pow(ratio, 2.1) * 0.32 : 0, t, 0.3);
+      this.windFilter.frequency.setTargetAtTime(700 + ratio * 1500, t, 0.3);
+    }
   }
 
-  /** Continuous horn while the wing is stalled. */
-  setStall(active: boolean) {
-    if (!this.ctx || !this.stallGain) return;
-    this.stallGain.gain.setTargetAtTime(active ? 0.035 : 0, this.ctx.currentTime, active ? 0.03 : 0.12);
-  }
-
-  private noiseBurst(dur: number, freq: number, gain: number, type: BiquadFilterType, sweepTo?: number, reverb = 0) {
+  private ensureEngine(kind: PlaneKind) {
     const ctx = this.ctx;
-    if (!ctx || !this.master || !this.noise) return;
+    if (!ctx || !this.ready || !this.master) return;
+    if (this.kind === kind && this.engineSrc) return;
+    this.stopEngine();
+    const buf = kind === 'prop' ? this.buffers.propLoop : this.buffers.jetLoop;
+    if (!buf) return;
     const src = ctx.createBufferSource();
-    src.buffer = this.noise;
-    const f = ctx.createBiquadFilter();
-    f.type = type;
-    f.frequency.value = freq;
-    f.Q.value = 0.8;
-    if (sweepTo) f.frequency.exponentialRampToValueAtTime(Math.max(30, sweepTo), ctx.currentTime + dur);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(gain, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
-    src.connect(f);
-    f.connect(g);
-    g.connect(this.master);
-    if (reverb && this.reverbSend) {
-      const send = ctx.createGain();
-      send.gain.value = reverb;
-      g.connect(send);
-      send.connect(this.reverbSend);
-    }
-    src.start();
-    src.stop(ctx.currentTime + dur + 0.03);
+    src.buffer = buf;
+    src.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 700;
+    filter.Q.value = 0.7;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = 0;
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(pan);
+    pan.connect(this.master);
+    src.start(0, Math.random() * buf.duration);
+    this.engineSrc = src;
+    this.engineFilter = filter;
+    this.engineGain = gain;
+    this.kind = kind;
   }
 
-  gun() {
-    if (!this.ctx || !this.master) return;
-    const ctx = this.ctx;
-    const detune = 0.94 + Math.random() * 0.12;
-
-    // Crack
-    this.noiseBurst(0.055, 2600 * detune, 0.3, 'highpass', 900);
-    // Thump
-    const o = ctx.createOscillator();
-    const g = ctx.createGain();
-    o.type = 'sine';
-    o.frequency.setValueAtTime(150 * detune, ctx.currentTime);
-    o.frequency.exponentialRampToValueAtTime(52, ctx.currentTime + 0.11);
-    g.gain.setValueAtTime(0.32, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.13);
-    o.connect(g);
-    g.connect(this.master);
-    o.start();
-    o.stop(ctx.currentTime + 0.14);
-    // Metal
-    const p = ctx.createOscillator();
-    const pg = ctx.createGain();
-    p.type = 'triangle';
-    p.frequency.setValueAtTime(1900 * detune, ctx.currentTime);
-    p.frequency.exponentialRampToValueAtTime(900, ctx.currentTime + 0.05);
-    pg.gain.setValueAtTime(0.05, ctx.currentTime);
-    pg.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.07);
-    p.connect(pg);
-    pg.connect(this.master);
-    p.start();
-    p.stop(ctx.currentTime + 0.08);
-  }
-
-  explosion(volume = 1) {
-    if (!this.ctx || !this.master) return;
-    const ctx = this.ctx;
-    const v = Math.max(0.05, Math.min(1.3, volume));
-    this.noiseBurst(1.15, 700, 0.55 * v, 'lowpass', 45, 0.35);
-    this.noiseBurst(0.5, 2400, 0.18 * v, 'highpass', 400, 0.2);
-    const o = ctx.createOscillator();
-    const g = ctx.createGain();
-    o.type = 'sine';
-    o.frequency.setValueAtTime(95, ctx.currentTime);
-    o.frequency.exponentialRampToValueAtTime(26, ctx.currentTime + 0.9);
-    g.gain.setValueAtTime(0.5 * v, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 1.0);
-    o.connect(g);
-    g.connect(this.master);
-    if (this.reverbSend) {
-      const s = ctx.createGain();
-      s.gain.value = 0.35;
-      g.connect(s);
-      s.connect(this.reverbSend);
-    }
-    o.start();
-    o.stop(ctx.currentTime + 1.05);
-    // Debris crackle
-    for (let i = 0; i < 6; i++) {
-      const at = 0.08 + Math.random() * 0.75;
-      const src = ctx.createBufferSource();
-      src.buffer = this.noise;
-      const f = ctx.createBiquadFilter();
-      f.type = 'bandpass';
-      f.frequency.value = 900 + Math.random() * 2200;
-      const cg = ctx.createGain();
-      cg.gain.setValueAtTime(0, ctx.currentTime + at);
-      cg.gain.linearRampToValueAtTime(0.08 * v, ctx.currentTime + at + 0.01);
-      cg.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + 0.09);
-      src.connect(f);
-      f.connect(cg);
-      cg.connect(this.master);
-      src.start(ctx.currentTime + at);
-      src.stop(ctx.currentTime + at + 0.1);
-    }
-  }
-
-  hit() {
-    if (!this.ctx || !this.master) return;
-    const ctx = this.ctx;
-    for (const [freq, gain] of [
-      [1650, 0.09],
-      [2380, 0.055],
-    ] as const) {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.type = 'triangle';
-      o.frequency.setValueAtTime(freq, ctx.currentTime);
-      o.frequency.exponentialRampToValueAtTime(freq * 0.82, ctx.currentTime + 0.15);
-      g.gain.setValueAtTime(gain, ctx.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.18);
-      o.connect(g);
-      g.connect(this.master);
-      o.start();
-      o.stop(ctx.currentTime + 0.2);
-    }
-    this.noiseBurst(0.045, 3200, 0.12, 'highpass');
-  }
-
-  hurt() {
-    if (!this.ctx || !this.master) return;
-    const ctx = this.ctx;
-    this.noiseBurst(0.3, 380, 0.3, 'lowpass', 90);
-    const o = ctx.createOscillator();
-    const g = ctx.createGain();
-    o.type = 'sine';
-    o.frequency.setValueAtTime(120, ctx.currentTime);
-    o.frequency.exponentialRampToValueAtTime(45, ctx.currentTime + 0.25);
-    g.gain.setValueAtTime(0.25, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.3);
-    o.connect(g);
-    g.connect(this.master);
-    o.start();
-    o.stop(ctx.currentTime + 0.32);
+  private stopEngine() {
+    try {
+      this.engineSrc?.stop();
+      this.engineSrc?.disconnect();
+      this.engineGain?.disconnect();
+      this.engineFilter?.disconnect();
+    } catch {}
+    this.engineSrc = null;
+    this.engineGain = null;
+    this.engineFilter = null;
+    this.kind = null;
   }
 
   alarm() {
     if (!this.ctx || !this.master) return;
     const ctx = this.ctx;
     for (let i = 0; i < 2; i++) {
-      const t0 = ctx.currentTime + i * 0.13;
+      const t0 = ctx.currentTime + i * 0.14;
       const o = ctx.createOscillator();
       const g = ctx.createGain();
       o.type = 'square';
       o.frequency.value = i === 0 ? 880 : 660;
       g.gain.setValueAtTime(0, t0);
-      g.gain.linearRampToValueAtTime(0.035, t0 + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.11);
+      g.gain.linearRampToValueAtTime(0.03, t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.1);
       o.connect(g);
       g.connect(this.master);
       o.start(t0);
@@ -505,7 +903,7 @@ export class Sound {
       g.connect(master);
       if (this.reverbSend) {
         const s = ctx.createGain();
-        s.gain.value = 0.25;
+        s.gain.value = 0.3;
         g.connect(s);
         s.connect(this.reverbSend);
       }

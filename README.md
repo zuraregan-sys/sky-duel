@@ -17,6 +17,16 @@ The plane has weight and energy, not just a camera:
 - **G loading** — turning at speed pulls G; high-G turns bleed energy faster and shake the camera. The HUD shows live G.
 - **Damage consequences** — a damaged airframe changes how it flies, not just its HP.
 
+## Gun reticle and lead prediction
+
+The mouse is the **steering cursor**, not the gun sight. The guns are fixed to the airframe, and a separate **GUNS** reticle shows the true firing line. When an enemy is near the cursor:
+
+- a bracket with the pilot name and range appears on the target,
+- a **LEAD** pip shows where the nose must point so a bullet meets the target, using the target's velocity, your own velocity and the cannon's muzzle velocity,
+- a dashed line connects the gun reticle to the lead pip; when the nose is on the solution the pip turns green and **FIRE** appears.
+
+![Gun reticle and lead pip](docs/reticle.jpg)
+
 ## Locational damage
 
 Impacts are classified in the target's local frame, validated server-side:
@@ -53,7 +63,7 @@ Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owne
 - WebSocket free-for-all on a Cloudflare Durable Object, 12 pilot slots, server-side hit validation and cockpit/pilot checks.
 - Three AI aces fill the arena. They fly slower than a player, make aim errors, miss often, break defensively when you get on their six, and sometimes dogfight each other.
 - Kill feed, scoreboard (`TAB`), assists, hit markers, tactical minimap, damage vignette and respawn flow.
-- Procedural audio: separate prop and turbine engine layers, wind, cannon with punch, explosions through a convolution reverb, hit pings, stall horn, damage alarm and level-up sting.
+- Layered pre-rendered audio: prop and turbine engine loops synthesised into buffers with harmonics, prop-wash noise, exhaust lope, turbine whine and sub rumble, then pitched by RPM in real time. Cannon, explosion and airframe-impact one-shots are pre-rendered variants with random playback rates. Distant gunfire/explosions are delayed by the speed of sound, panned by direction and lose their highs over distance. Wind, buffet, stall horn, damage alarm and level-up complete the mix.
 
 ## Controls
 
@@ -70,7 +80,7 @@ Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owne
 
 ## Stack
 
-- **Client:** TypeScript, Three.js, Vite, hand-written CSS HUD, WebAudio synthesis.
+- **Client:** TypeScript, Three.js, Vite, hand-written CSS HUD, pre-rendered layered WebAudio.
 - **Server:** Cloudflare Worker + Durable Object (`Arena`), static assets served by the same Worker.
 - **Persistence:** Durable Object storage (pilot profiles).
 - **Tests:** Node WebSocket harness covering economy, unlocks, persistence and locational damage.

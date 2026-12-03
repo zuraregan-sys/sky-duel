@@ -58,6 +58,7 @@ export class UI {
   private el: Record<string, HTMLElement> = {};
   private minimap: HTMLCanvasElement;
   private mmCtx: CanvasRenderingContext2D;
+  reticleCanvas: HTMLCanvasElement;
   private roster: RosterEntry[] = [];
   private hangarReturn: ScreenName = 'menu';
 
@@ -76,6 +77,7 @@ export class UI {
     }
     this.minimap = this.el['minimap'] as HTMLCanvasElement;
     this.mmCtx = this.minimap.getContext('2d')!;
+    this.reticleCanvas = this.el['reticle'] as HTMLCanvasElement;
 
     this.el['play-btn'].addEventListener('click', () => this.onPlay());
     this.el['hangar-btn'].addEventListener('click', () => this.showHangar(this.profile));
@@ -196,6 +198,7 @@ export class UI {
       <span class="mm-label">TACTICAL</span>
     </div>
   </div>
+  <canvas class="reticle-canvas" data-el="reticle" aria-hidden="true"></canvas>
   <div class="crosshair" data-el="crosshair" id="crosshair">
     <svg viewBox="0 0 120 120" width="120" height="120">
       <circle cx="60" cy="60" r="30" fill="none" stroke="rgba(94,224,255,0.55)" stroke-width="1.5"/>

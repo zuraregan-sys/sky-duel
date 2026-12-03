@@ -1,0 +1,60 @@
+import type { Quat, Vec3 } from './math';
+
+export interface Profile {
+  id: string;
+  name: string;
+  xp: number;
+  money: number;
+  owned: string[];
+  plane: string;
+  kills: number;
+  deaths: number;
+}
+
+export interface RosterEntry {
+  id: string;
+  name: string;
+  bot: boolean;
+  plane: string;
+  level: number;
+  kills: number;
+  deaths: number;
+}
+
+/** Compact per-player snapshot: [id, x, y, z, qx, qy, qz, qw, speed, hp, alive, kills, deaths] */
+export type SnapshotEntry = [string, number, number, number, number, number, number, number, number, number, number, number, number];
+
+export interface SnapshotMsg {
+  t: 's';
+  now: number;
+  pl: SnapshotEntry[];
+}
+
+export type ServerMsg =
+  | { t: 'boot'; now: number }
+  | { t: 'welcome'; id: string; you: Profile; roster: RosterEntry[]; self: { p: Vec3; q: Quat; plane: string } }
+  | { t: 'roster'; players: RosterEntry[] }
+  | SnapshotMsg
+  | { t: 'shot'; id: string; p: Vec3; d: Vec3; s: number }
+  | { t: 'dmg'; id: string; hp: number; by: string | null }
+  | { t: 'kill'; killer: string | null; victim: string; killerName: string; victimName: string; victimPlane: string; pos: Vec3; reason: string }
+  | { t: 'you'; you: Profile }
+  | { t: 'levelup'; level: number; unlocked: string[] }
+  | { t: 'spawn'; p: Vec3; q: Quat; plane: string }
+  | { t: 'notice'; text: string }
+  | { t: 'buy'; ok: boolean; plane: string; error?: string }
+  | { t: 'pong'; ts: number };
+
+export type ClientMsg =
+  | { t: 'hello'; id: string; name: string; plane: string }
+  | { t: 'state'; p: Vec3; q: Quat; s: number; th: number }
+  | { t: 'shot'; p: Vec3; d: Vec3 }
+  | { t: 'hit'; target: string; dmg: number }
+  | { t: 'missile'; target: string }
+  | { t: 'crash' }
+  | { t: 'respawn' }
+  | { t: 'buy'; plane: string }
+  | { t: 'select'; plane: string }
+  | { t: 'ping'; ts: number };
+
+export const WS_PATH = '/ws';

@@ -731,7 +731,7 @@ export class Arena {
     if (zoneRoll < 0.16) zone = 'wing';
     else if (zoneRoll < 0.25) zone = 'engine';
     else if (zoneRoll < 0.31) zone = 'tail';
-    else if (zoneRoll < 0.32) zone = 'pilot';
+    // Bots deliberately never land cockpit kills; only players snipe pilots.
     const local = this.zoneOffset(target, zone);
     const point = add(target.pos, qRotate(target.q, local));
     this.broadcast({ t: 'shot', id: p.id, p: p.pos, d: qForward(p.q), s: p.speed });

@@ -102,7 +102,72 @@ export class Sound {
     this.buildWind();
     this.buildBuffet();
     this.buildStallHorn();
-    void this.prerender();
+    void this.prepareAudio();
+  }
+
+  private async prepareAudio() {
+    try {
+      await this.prerender();
+    } catch (err) {
+      console.warn('[skyduel] synthetic audio failed', err);
+    }
+    this.ready = true;
+    if (this.kind) this.ensureEngine(this.kind);
+    try {
+      await this.loadExternal();
+    } catch (err) {
+      console.warn('[skyduel] external audio unavailable, using synthesis', err);
+      return;
+    }
+    // Swap the live engine to the recorded loop once it is decoded.
+    if (this.kind) {
+      this.stopEngine();
+      this.ensureEngine(this.kind);
+    }
+  }
+
+  /** CC0 recordings bundled under /public/audio. Falls back to synthesis if unavailable. */
+  private async loadExternal() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const load = async (file: string) => {
+      const res = await fetch(`/audio/${file}`);
+      if (!res.ok) throw new Error(`${file}: HTTP ${res.status}`);
+      return ctx.decodeAudioData(await res.arrayBuffer());
+    };
+    const [prop, jet, gun, explosion, impact] = await Promise.all([
+      load('prop-loop.mp3'),
+      load('jet-idle.mp3'),
+      load('gun.mp3'),
+      load('explosion.mp3'),
+      load('impact.mp3'),
+    ]);
+
+    this.buffers.propLoop = this.loopify(this.normalize(prop, 0.75));
+    const jetStart = Math.min(3, Math.max(0, jet.duration - 6));
+    const jetLen = Math.min(6, jet.duration - jetStart);
+    this.buffers.jetLoop = this.loopify(this.normalize(this.slice(jet, jetStart, jetLen), 0.72));
+    this.buffers.guns = [this.normalize(this.slice(gun, 0, Math.min(0.45, gun.duration)), 0.95)];
+    this.buffers.explosions = [this.normalize(explosion, 0.95)];
+    const ping = this.normalize(impact, 0.85);
+    for (const zone of ['wing', 'engine', 'pilot', 'tail', 'fuselage'] as const) {
+      this.buffers.hits[zone] = ping;
+    }
+    this.buffers.hurt = this.normalize(this.slice(explosion, 0, Math.min(0.9, explosion.duration)), 0.85);
+    console.info('[skyduel] CC0 recorded audio loaded');
+  }
+
+  private slice(buf: AudioBuffer, startSec: number, durSec: number): AudioBuffer {
+    const ctx = this.ctx!;
+    const sr = buf.sampleRate;
+    const start = Math.max(0, Math.min(buf.duration - 0.01, startSec));
+    const offset = Math.floor(start * sr);
+    const len = Math.max(1, Math.min(buf.length - offset, Math.floor(durSec * sr)));
+    const out = ctx.createBuffer(buf.numberOfChannels, len, sr);
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      out.getChannelData(ch).set(buf.getChannelData(ch).subarray(offset, offset + len));
+    }
+    return out;
   }
 
   setMuted(m: boolean) {
@@ -214,8 +279,6 @@ export class Sound {
       this.buffers.explosions = explosions;
       this.buffers.hits = hits;
       this.buffers.hurt = hurt;
-      this.ready = true;
-      if (this.kind) this.ensureEngine(this.kind);
     } catch (err) {
       console.warn('[skyduel] audio render failed', err);
     }
@@ -791,7 +854,8 @@ export class Sound {
   hit(zone: HitZone = 'fuselage') {
     if (!this.ready) return;
     const buf = this.buffers.hits[zone] ?? this.buffers.hits.fuselage;
-    this.playBuffer(buf, { gain: 0.4, rate: 0.94 + Math.random() * 0.12, lowpass: 9000, reverb: 0.06 });
+    const zoneRate = zone === 'pilot' ? 1.25 : zone === 'engine' ? 0.72 : zone === 'wing' ? 1.05 : zone === 'tail' ? 0.92 : 0.88;
+    this.playBuffer(buf, { gain: 0.4, rate: zoneRate * (0.94 + Math.random() * 0.12), lowpass: 9000, reverb: 0.06 });
   }
 
   hurt() {

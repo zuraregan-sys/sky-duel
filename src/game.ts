@@ -174,6 +174,7 @@ export class Game {
   private gForce = 1;
   private lastLocalHitAt = 0;
   private lastKillFlashAt = 0;
+  private reticleTargetId = '';
   private lastSmokeAt = 0;
   private lastAlarmAt = 0;
 
@@ -1562,19 +1563,11 @@ export class Game {
   }
 
   private remoteVelocity(r: Remote): Vec3 {
-    const s = r.samples;
-    if (s.length >= 2) {
-      const a = s[Math.max(0, s.length - 6)];
-      const b = s[s.length - 1];
-      const dt = (b.t - a.t) / 1000;
-      if (dt > 0.03) {
-        return [(b.p[0] - a.p[0]) / dt, (b.p[1] - a.p[1]) / dt, (b.p[2] - a.p[2]) / dt];
-      }
-    }
-    const last = s[s.length - 1];
-    const q = last?.q;
-    if (!q) return [0, 0, 0];
-    return scale(qForward(q), last.s);
+    // The aircraft's velocity is its nose vector times airspeed. Deriving it
+    // from snapshot positions is noisy and makes the lead pip jitter.
+    const last = r.samples[r.samples.length - 1];
+    if (!last?.q) return [0, 0, 0];
+    return scale(qForward(last.q), last.s);
   }
 
   private updateReticle(now: number) {
@@ -1586,19 +1579,31 @@ export class Game {
     const gun = this.projectPoint(add(this.pos, scale(forward, 600)));
 
     let best: { r: Remote; screen: { x: number; y: number }; d: number; score: number } | null = null;
+    const viewLimit = Math.max(460, Math.min(window.innerWidth, window.innerHeight) * 0.62);
     for (const r of this.remotes.values()) {
       if (!r.alive) continue;
       const rp: Vec3 = [r.pos.x, r.pos.y, r.pos.z];
       const d = dist(rp, this.pos);
-      if (d > 1300) continue;
-      if (dot(norm(sub(rp, this.pos)), forward) < 0.05) continue;
+      if (d > 1500) continue;
+      // Any enemy in front of the camera can be targeted, even when it is
+      // beside or behind the nose; the mouse cursor decides the intent.
       const scr = this.projectPoint(rp);
       if (!scr) continue;
-      const screenDist = Math.hypot(scr.x - this.mouseScreen.x, scr.y - this.mouseScreen.y);
-      if (screenDist > 320) continue;
-      const score = screenDist + d * 0.05;
+      // Clamp off-screen enemies to the edge so a close/edge target still has
+      // a reticle and direction arrow instead of vanishing.
+      const margin = 24;
+      const cx = clamp(scr.x, margin, window.innerWidth - margin);
+      const cy = clamp(scr.y, margin, window.innerHeight - margin);
+      const offscreen = Math.abs(cx - scr.x) > 0.5 || Math.abs(cy - scr.y) > 0.5;
+      const screenDist = Math.hypot(cx - this.mouseScreen.x, cy - this.mouseScreen.y) + (offscreen ? 70 : 0);
+      const locked = r.id === this.reticleTargetId;
+      if (screenDist > (locked ? viewLimit + 120 : viewLimit)) continue;
+      // Latch onto the current target so two enemies close together do not
+      // make the reticle flicker between them.
+      const score = screenDist + d * 0.02 - (locked ? 85 : 0);
       if (!best || score < best.score) best = { r, screen: scr, d, score };
     }
+    this.reticleTargetId = best ? best.r.id : '';
 
     let target: ReticleTarget | null = null;
     if (best && gun) {

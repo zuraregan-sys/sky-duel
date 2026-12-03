@@ -23,7 +23,9 @@ The mouse is the **steering cursor**, not the gun sight. The guns are fixed to t
 
 - a bracket with the pilot name and range appears on the target,
 - a **LEAD** pip shows where the nose must point so a bullet meets the target, using the target's velocity, your own velocity and the cannon's muzzle velocity,
-- a dashed line connects the gun reticle to the lead pip; when the nose is on the solution the pip turns green and **FIRE** appears.
+- a dashed line connects the gun reticle to the lead pip; when the nose is on the solution the pip turns green and **FIRE** appears,
+- off-screen or edge-of-screen targets are clamped to the screen edge with a direction chevron,
+- the current target is latched with hysteresis so two enemies close together do not make the reticle flicker.
 
 ![Gun reticle and lead pip](docs/reticle.jpg)
 
@@ -65,7 +67,7 @@ Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owne
 - WebSocket free-for-all on a Cloudflare Durable Object, 12 pilot slots, server-side hit validation and cockpit/pilot checks.
 - Three AI aces fill the arena. They fly slower than a player, make aim errors, miss often, break defensively when you get on their six, and sometimes dogfight each other.
 - Kill feed, scoreboard (`TAB`), assists, hit markers, tactical minimap, damage vignette and respawn flow.
-- Layered pre-rendered audio: prop and turbine engine loops synthesised into buffers with harmonics, prop-wash noise, exhaust lope, turbine whine and sub rumble, then pitched by RPM in real time. Cannon, explosion and airframe-impact one-shots are pre-rendered variants with random playback rates. Distant gunfire/explosions are delayed by the speed of sound, panned by direction and lose their highs over distance. Wind, buffet, stall horn, damage alarm and level-up complete the mix.
+- **Recorded audio with a synthesised fallback:** CC0 recordings of a propeller loop, an F-22 turbine idle, a cannon shot, an explosion and a metal impact are bundled under `public/audio` (see [CREDITS.md](CREDITS.md)). The engine is pitched by RPM in real time; distant gunfire and explosions are delayed by the speed of sound, panned by direction and lose their highs over distance. Synthetic layers remain as a fallback if the files cannot load, and wind, buffet, stall horn, damage alarm and level-up complete the mix.
 
 ## Controls
 
@@ -83,7 +85,7 @@ Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owne
 
 ## Stack
 
-- **Client:** TypeScript, Three.js, Vite, hand-written CSS HUD, pre-rendered layered WebAudio.
+- **Client:** TypeScript, Three.js, Vite, hand-written CSS HUD, CC0 samples + layered WebAudio processing.
 - **Server:** Cloudflare Worker + Durable Object (`Arena`), static assets served by the same Worker.
 - **Persistence:** Durable Object storage (pilot profiles).
 - **Tests:** Node WebSocket harness covering economy, unlocks, persistence and locational damage.
@@ -118,6 +120,9 @@ The 19-check smoke test verifies: two-client join, bot fill, kill XP/credits, wi
 ```bash
 npm run deploy     # vite build + wrangler deploy
 ```
+
+Audio samples live in `public/audio` and are copied into `dist/audio` by Vite. They are
+CC0; see [CREDITS.md](CREDITS.md) before replacing them.
 
 `wrangler.jsonc` binds the `Arena` Durable Object and serves `dist/` as static assets from the same Worker, so the game and its WebSocket share one origin.
 

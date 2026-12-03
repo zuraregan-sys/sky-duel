@@ -1,0 +1,24 @@
+{
+  "name": "sky-duel",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Sky Duel - arcade aerial PvP in the browser",
+  "scripts": {
+    "dev": "concurrently -k -n web,ws -c cyan,magenta \"vite --port 5173\" \"wrangler dev --port 8787\"",
+    "build": "vite build",
+    "check": "tsc --noEmit",
+    "deploy": "npm run build && wrangler deploy",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "concurrently": "^9.2.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.1",
+    "wrangler": "^4.170.0"
+  }
+}

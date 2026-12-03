@@ -32,6 +32,7 @@ import {
 } from '../shared/math';
 import {
   classifyHit,
+  clampHitLocal,
   controlFactor,
   emptySystems,
   engineFactor,
@@ -154,6 +155,9 @@ export class Game {
   private throttle = 0.75;
   private throttleTarget = 0.75;
   private bank = 0;
+  private roll = 0;
+  private shakePhase = 0;
+  private buffetPhase = 0;
   private hp = 100;
   private maxHp = 100;
   private alive = false;
@@ -453,31 +457,58 @@ export class Game {
           this.hp = m.hp;
           this.ui.damageFlash();
           this.sound.hurt();
-          this.shake = Math.min(1.8, this.shake + (m.zone === 'engine' ? 0.9 : 0.5));
-          if (m.zone === 'wing') this.ui.alert('WING HIT — STABILITY LOSS');
-          else if (m.zone === 'engine') this.ui.alert('ENGINE HIT — POWER LOSS');
-          else if (m.zone === 'tail') this.ui.alert('TAIL HIT — CONTROL LOSS');
-        } else if (m.by === this.myId) {
-          if (performance.now() - this.lastLocalHitAt > 260) {
-            this.ui.hitMarker();
-            this.sound.hit(m.zone);
+          this.shake = Math.min(1.4, this.shake + (m.zone === 'engine' ? 0.55 : 0.35));
+          const local = qRotate(qConj(this.q), sub(m.p, this.pos));
+          this.ownMesh?.addHole(local, m.zone ?? 'fuselage');
+        } else {
+          const r = this.remotes.get(m.id);
+          if (r) {
+            const local = qRotate(qConj([r.quat.x, r.quat.y, r.quat.z, r.quat.w]), [
+              m.p[0] - r.pos.x,
+              m.p[1] - r.pos.y,
+              m.p[2] - r.pos.z,
+            ]);
+            r.mesh.addHole(local, m.zone ?? 'fuselage');
+            if (m.by !== this.myId) this.hitSpark(new THREE.Vector3(m.p[0], m.p[1], m.p[2]));
           }
-          if (m.zone === 'pilot') this.ui.toast('COCKPIT HIT', 'Instant kill — +300 XP  +$220', 'good');
+          if (m.by === this.myId) {
+            if (performance.now() - this.lastLocalHitAt > 260) {
+              this.ui.hitMarker();
+              this.sound.hit(m.zone);
+            }
+            if (m.zone === 'pilot') this.ui.toast('COCKPIT HIT', 'Instant kill — +300 XP  +$220', 'good');
+          }
         }
         break;
       case 'sys': {
+        const empty = m.sys.engine === 0 && m.sys.wingL === 0 && m.sys.wingR === 0 && m.sys.tail === 0;
         if (m.id === this.myId) {
+          const prev = this.systems;
+          if (empty && (prev.engine || prev.wingL || prev.wingR || prev.tail)) this.ownMesh?.resetDamage();
           this.systems = m.sys;
           this.ui.setSystems(m.sys);
+          this.ownMesh?.applySystems(m.sys);
+          this.onSystemsChanged(prev, m.sys, this.pos, this.visualQ, this.myPlane);
           const worst = worstSystem(m.sys);
           if (worst >= 2 && performance.now() - this.lastAlarmAt > 1500) {
             this.lastAlarmAt = performance.now();
             this.sound.alarm();
           }
-          if (worst >= 3) this.ui.alert('CRITICAL SYSTEM DAMAGE');
         } else {
           const r = this.remotes.get(m.id);
-          if (r) r.systems = m.sys;
+          if (r) {
+            const prev = r.systems;
+            if (empty && (prev.engine || prev.wingL || prev.wingR || prev.tail)) r.mesh.resetDamage();
+            r.systems = m.sys;
+            r.mesh.applySystems(m.sys);
+            this.onSystemsChanged(
+              prev,
+              m.sys,
+              [r.pos.x, r.pos.y, r.pos.z],
+              [r.quat.x, r.quat.y, r.quat.z, r.quat.w],
+              r.plane,
+            );
+          }
         }
         break;
       }
@@ -534,6 +565,10 @@ export class Game {
     this.throttle = 0.75;
     this.throttleTarget = 0.75;
     this.bank = 0;
+    this.roll = 0;
+    this.shake = 0;
+    this.shakePhase = 0;
+    this.buffetPhase = 0;
     this.hp = spec.hp;
     this.maxHp = spec.hp;
     this.alive = true;
@@ -550,6 +585,7 @@ export class Game {
     this.respawnAtMs = 0;
     this.deathPos = [...this.pos] as Vec3;
     this.ensureOwnMesh();
+    this.ownMesh!.resetDamage();
     this.ownMesh!.group.visible = true;
     this.applyOwnTransform();
     if (this.demoMesh) this.demoMesh.group.visible = false;
@@ -586,11 +622,17 @@ export class Game {
     this.reloading = false;
     this.crashAt = 0;
     this.systems = emptySystems();
+    this.bank = 0;
+    this.roll = 0;
+    this.shake = 0;
+    this.shakePhase = 0;
+    this.buffetPhase = 0;
     this.stallAmount = 0;
     this.stallHoldUntil = 0;
     this.gForce = 1;
     this.deathPos = [...this.pos] as Vec3;
     this.ensureOwnMesh();
+    this.ownMesh!.resetDamage();
     this.ownMesh!.group.visible = true;
     this.applyOwnTransform();
     this.camPos.set(...add(this.pos, qRotate(this.visualQ, [0, 3.7, 14.5])));
@@ -844,8 +886,10 @@ export class Game {
 
     // Lift collapse: the nose wanders down and buffets.
     if (stall > 0.01) {
-      const buffet = (Math.random() - 0.5) * stall * 0.45;
-      desired = norm([desired[0] + buffet, desired[1] - stall * 1.5, desired[2] + buffet]);
+      // Smooth stall buffet: a slow aerodynamic wander, never per-frame noise.
+      const buffet = Math.sin(now * 0.019) * stall * 0.22;
+      const buffetZ = Math.cos(now * 0.013 + 1.6) * stall * 0.16;
+      desired = norm([desired[0] + buffet, desired[1] - stall * 1.5, desired[2] + buffetZ]);
     }
     if (this.pos[1] > 2100) desired = norm([desired[0], Math.min(desired[1], -0.05), desired[2]]);
 
@@ -870,10 +914,29 @@ export class Game {
     const induced = 8.5 * Math.pow(omegaUsed / Math.max(0.35, spec.turn), 2);
 
     const turnVec = cross(prevForward, fwd);
-    const buffeting = (1 - stability) * (Math.random() - 0.5) * 0.8;
-    const bankTarget = clamp(turnVec[1] * 34 * stability + buffeting, -1.3, 1.3);
+    const bankTarget = clamp(turnVec[1] * 34 * stability, -1.25, 1.25);
     this.bank += (bankTarget - this.bank) * Math.min(1, dt * 3.4);
-    this.visualQ = qMul(this.q, qAxis([0, 0, 1], this.bank + (this.systems.wingL - this.systems.wingR) * 0.05));
+
+    // A/D rolls the airframe. The roll also produces a small sideways slip,
+    // which is what makes it useful for dodging incoming fire.
+    const rollInput = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    if (rollInput !== 0) {
+      this.roll += rollInput * 2.9 * dt;
+      this.vel = add(this.vel, scale(qRight(this.q), rollInput * 26 * dt));
+    } else {
+      let diff = this.bank - this.roll;
+      diff = ((diff + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+      this.roll += diff * Math.min(1, dt * 2.4);
+    }
+    if (this.roll > Math.PI * 2) this.roll -= Math.PI * 2;
+    else if (this.roll < -Math.PI * 2) this.roll += Math.PI * 2;
+
+    // Smooth instability wobble from wing damage (no per-frame jitter).
+    const wobble = (1 - stability) * Math.sin(now * 0.0035 + this.systems.wingL * 1.7 + this.systems.wingR) * 0.18;
+    this.visualQ = qMul(
+      this.q,
+      qAxis([0, 0, 1], this.roll + wobble + (this.systems.wingL - this.systems.wingR) * 0.05),
+    );
 
     const thrust = spec.accel * engineP * (0.05 + 0.95 * this.throttle);
     const drag = spec.accel * 0.8 * ratio * ratio + 4.2;
@@ -891,10 +954,8 @@ export class Game {
     this.pos = add(this.pos, scale(this.vel, dt));
     this.pos[1] -= stall * stall * 32 * dt;
 
-    // Stall horn and buffeting feedback.
+    // Stall horn; the camera applies a smooth buffet, not per-frame noise.
     this.sound.setStall(stall > 0.22);
-    if (stall > 0.3) this.shake = Math.max(this.shake, 0.22 + stall * 0.25);
-    if (this.gForce > 8) this.shake = Math.max(this.shake, (this.gForce - 8) * 0.04);
 
     if (worstSystem(this.systems) > 0 && now - this.lastSmokeAt > 110) {
       this.lastSmokeAt = now;
@@ -957,7 +1018,6 @@ export class Game {
     this.net.send({ t: 'shot', p: muzzle, d: fireDir });
     this.sound.gun(true, 0, 0);
     this.muzzleAt(muzzle);
-    this.shake = Math.min(0.5, this.shake + 0.05);
     if (this.ammo <= 0) this.startReload(now);
   }
 
@@ -999,10 +1059,12 @@ export class Game {
             hit = true;
             const point = closestOnSegment(b.prev, b.pos, r.pos);
             const localQ: Quat = [r.quat.x, r.quat.y, r.quat.z, r.quat.w];
-            const local = qRotate(qConj(localQ), [point.x - r.pos.x, point.y - r.pos.y, point.z - r.pos.z]);
-            const zone = classifyHit([local[0], local[1], local[2]], planeOf(r.plane).model.kind);
-            this.net.send({ t: 'hit', target: r.id, dmg: b.dmg, local: [local[0], local[1], local[2]] });
-            this.hitSpark(point);
+            const raw = qRotate(qConj(localQ), [point.x - r.pos.x, point.y - r.pos.y, point.z - r.pos.z]);
+            const local = clampHitLocal([raw[0], raw[1], raw[2]]);
+            const zone = classifyHit(local, planeOf(r.plane).model.kind);
+            const impact = new THREE.Vector3(...add([r.pos.x, r.pos.y, r.pos.z], qRotate(localQ, local)));
+            this.net.send({ t: 'hit', target: r.id, dmg: b.dmg, local });
+            this.hitSpark(impact);
             this.ui.hitZone(systemsLabel(zone), zone, this.mouseScreen.x, this.mouseScreen.y);
             this.ui.hitMarker();
             this.sound.hit(zone);
@@ -1088,27 +1150,61 @@ export class Game {
   private updateCamera(dt: number) {
     const cam = this.world.camera;
     if (this.mode === 'playing') {
-      const offset = qRotate(this.visualQ, [0, 3.9, 14.8]);
-      const desired = new THREE.Vector3(this.pos[0] + offset[0], this.pos[1] + offset[1], this.pos[2] + offset[2]);
-      this.camPos.lerp(desired, 1 - Math.exp(-dt * 8));
-      cam.position.copy(this.camPos);
-      const up = qUp(this.visualQ);
-      this.camUp.lerp(new THREE.Vector3(up[0], up[1], up[2]), 1 - Math.exp(-dt * 7)).normalize();
-      cam.up.copy(this.camUp);
-      const fwd = qForward(this.visualQ);
-      const lookTarget = new THREE.Vector3(
-        this.pos[0] + fwd[0] * 70,
-        this.pos[1] + fwd[1] * 70 + 1.4,
-        this.pos[2] + fwd[2] * 70,
-      );
-      this.camLook.lerp(lookTarget, 1 - Math.exp(-dt * 11));
-      cam.lookAt(this.camLook);
-      if (this.shake > 0.001) {
-        cam.position.x += (Math.random() - 0.5) * this.shake * 1.4;
-        cam.position.y += (Math.random() - 0.5) * this.shake * 1.4;
-        this.shake *= Math.exp(-dt * 3.2);
-      }
       const spec = planeOf(this.myPlane);
+      const fwd = qForward(this.visualQ);
+      const up = qUp(this.visualQ);
+      const speedLen = Math.hypot(this.vel[0], this.vel[1], this.vel[2]);
+      const velDir = speedLen > 1 ? norm(this.vel) : fwd;
+      // Blend nose and flight path: the camera lags the nose so pitch and yaw
+      // are visible instead of the aircraft looking glued level to the screen.
+      const blend = norm(lerpVec(fwd, velDir, 0.7));
+      const camQ = qLookDir(blend, 0);
+      const dist = 14.5 + clamp(this.speed / spec.speed, 0, 1.3) * 1.8;
+      const offset = qRotate(camQ, [2.6, 4.0, dist]);
+      // Feed the aircraft's velocity into the target so the camera keeps a
+      // constant distance instead of trailing kilometres behind at speed.
+      const follow = 6;
+      const desired = new THREE.Vector3(
+        this.pos[0] + offset[0] + this.vel[0] / follow,
+        this.pos[1] + offset[1] + this.vel[1] / follow,
+        this.pos[2] + offset[2] + this.vel[2] / follow,
+      );
+      this.camPos.lerp(desired, 1 - Math.exp(-dt * follow));
+      cam.position.copy(this.camPos);
+
+      // Mostly world-up: the horizon stays readable while the aircraft rolls.
+      const upTarget = norm(lerpVec([0, 1, 0], up, 0.3));
+      this.camUp
+        .lerp(new THREE.Vector3(upTarget[0], upTarget[1], upTarget[2]), 1 - Math.exp(-dt * 4.6))
+        .normalize();
+      cam.up.copy(this.camUp);
+      // Look mostly along the flight path, not the nose: during a pitch or yaw
+      // input the nose visibly leads the camera instead of staying glued level.
+      const lookDir = norm(lerpVec(velDir, fwd, 0.3));
+      const lookTarget = new THREE.Vector3(
+        this.pos[0] + lookDir[0] * 65 + up[0] * 2.2,
+        this.pos[1] + lookDir[1] * 65 + up[1] * 2.2,
+        this.pos[2] + lookDir[2] * 65 + up[2] * 2.2,
+      );
+      this.camLook.lerp(lookTarget, 1 - Math.exp(-dt * 10));
+      cam.lookAt(this.camLook);
+
+      // Smooth sinusoidal shake; no per-frame random vibration.
+      if (this.shake > 0.002) {
+        this.shakePhase += dt * 42;
+        const amp = this.shake * 0.22;
+        cam.position.x += Math.sin(this.shakePhase) * amp;
+        cam.position.y += Math.sin(this.shakePhase * 1.31 + 1.2) * amp * 0.85;
+        cam.position.z += Math.cos(this.shakePhase * 0.93) * amp * 0.5;
+        this.shake *= Math.exp(-dt * 4.5);
+      }
+      if (this.stallAmount > 0.08) {
+        this.buffetPhase += dt * (26 + this.stallAmount * 22);
+        const amp = this.stallAmount * 0.09;
+        cam.position.x += Math.sin(this.buffetPhase) * amp;
+        cam.position.y += Math.cos(this.buffetPhase * 1.27) * amp;
+      }
+
       const targetFov = 60 + clamp(this.speed / spec.speed, 0, 1.3) * 11;
       cam.fov += (targetFov - cam.fov) * (1 - Math.exp(-dt * 2.5));
       cam.updateProjectionMatrix();
@@ -1125,9 +1221,10 @@ export class Game {
       cam.fov += (58 - cam.fov) * (1 - Math.exp(-dt * 2));
       cam.updateProjectionMatrix();
       if (this.shake > 0.001) {
-        cam.position.x += (Math.random() - 0.5) * this.shake;
-        cam.position.y += (Math.random() - 0.5) * this.shake;
-        this.shake *= Math.exp(-dt * 2.5);
+        this.shakePhase += dt * 28;
+        cam.position.x += Math.sin(this.shakePhase) * this.shake * 0.3;
+        cam.position.y += Math.cos(this.shakePhase * 1.2) * this.shake * 0.3;
+        this.shake *= Math.exp(-dt * 3);
       }
     }
   }
@@ -1184,6 +1281,46 @@ export class Game {
       const vel = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(16 + Math.random() * 26);
       this.addParticle(pos.clone(), vel, 0.18 + Math.random() * 0.2, 1.2 + Math.random() * 1.4, 4 + Math.random() * 6, this.fireTex, true);
     }
+  }
+
+  private onSystemsChanged(prev: Systems, next: Systems, pos: Vec3, q: Quat, planeId: string) {
+    const jet = planeOf(planeId).model.kind === 'jet';
+    if (next.wingL > prev.wingL) this.spawnDebris(pos, q, [-3.5, 0, 0.2], next.wingL >= 3 ? 9 : 4);
+    if (next.wingR > prev.wingR) this.spawnDebris(pos, q, [3.5, 0, 0.2], next.wingR >= 3 ? 9 : 4);
+    if (next.tail > prev.tail) this.spawnDebris(pos, q, [0, 1.0, 3.2], next.tail >= 3 ? 7 : 3);
+    if (next.engine > prev.engine) {
+      this.spawnDebris(pos, q, jet ? [0, 0, 3.6] : [0, 0, -3.4], next.engine >= 3 ? 8 : 3);
+    }
+  }
+
+  private spawnDebris(pos: Vec3, q: Quat, local: Vec3, count: number) {
+    const world = add(pos, qRotate(q, local));
+    for (let i = 0; i < count; i++) {
+      const vel = new THREE.Vector3(
+        (Math.random() - 0.5) * 8,
+        -1 + Math.random() * 4,
+        (Math.random() - 0.5) * 8,
+      );
+      this.addParticle(
+        new THREE.Vector3(world[0], world[1], world[2]),
+        vel,
+        0.8 + Math.random() * 1.0,
+        0.45 + Math.random() * 0.4,
+        1.4 + Math.random() * 1.2,
+        this.smokeTex,
+        false,
+        0x34383b,
+      );
+    }
+    this.addParticle(
+      new THREE.Vector3(world[0], world[1], world[2]),
+      new THREE.Vector3(0, 1, 0),
+      0.28,
+      1.2,
+      3.2,
+      this.fireTex,
+      true,
+    );
   }
 
   private muzzleAt(pos: Vec3) {

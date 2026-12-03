@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { PlaneSpec, WingStyle } from '../../shared/planes';
+import type { HitZone, Systems } from '../../shared/damage';
+import type { Vec3 } from '../../shared/math';
 
 export interface PlaneMesh {
   group: THREE.Group;
@@ -7,6 +9,12 @@ export interface PlaneMesh {
   glows: THREE.Mesh[];
   navLights: THREE.Mesh[];
   jet: boolean;
+  holes: THREE.Group;
+  wingL: THREE.Mesh;
+  wingR: THREE.Mesh;
+  addHole(local: Vec3, zone: HitZone, size?: number): void;
+  applySystems(sys: Systems): void;
+  resetDamage(): void;
 }
 
 function bodyMaterial(color: string, metalness = 0.34, roughness = 0.48) {
@@ -170,10 +178,13 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   const wingY = isJet ? -0.12 : -0.2;
   const wingZ = isJet ? -0.2 : -0.35;
   const wingGeo = wingGeometry(span, rootChord, tipChord, sweep, m.wing, thickness);
+  const wingMeshes: { L: THREE.Mesh; R: THREE.Mesh } = { L: new THREE.Mesh(), R: new THREE.Mesh() };
   for (const side of [-1, 1]) {
     const wing = add(wingGeo, bodyMat);
     wing.position.set(side * 0.42, wingY, wingZ);
     wing.scale.x = side;
+    if (side < 0) wingMeshes.L = wing;
+    else wingMeshes.R = wing;
   }
 
   // Tailplane
@@ -188,11 +199,42 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   const finGeo = wingGeometry(isJet ? 1.75 : 1.55, isJet ? 1.9 : 1.7, 0.52, isJet ? 1.15 : 0.75, 'straight', 0.14, false);
   finGeo.rotateZ(Math.PI / 2);
   const finPositions = m.tail === 'twin' ? [-0.9, 0.9] : [0];
+  const fins: THREE.Mesh[] = [];
   for (const x of finPositions) {
     const fin = add(finGeo, bodyMat);
     fin.position.set(x, isJet ? 0.32 : 0.26, isJet ? 3.25 : 2.95);
     fin.rotation.z = m.tail === 'twin' ? x * 0.16 : 0;
+    fins.push(fin);
   }
+
+  const holes = new THREE.Group();
+  holes.name = 'holes';
+  g.add(holes);
+  const holeMat = new THREE.MeshBasicMaterial({
+    color: 0x05080b,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+  });
+  const rimMat = new THREE.MeshBasicMaterial({
+    color: 0x9aa2a8,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    transparent: true,
+    opacity: 0.9,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const scorchMat = new THREE.MeshBasicMaterial({
+    color: 0x141617,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    transparent: true,
+    opacity: 0.55,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
 
   // ------------------------------------------------------------ cockpit
   const canopyZ = isJet ? -1.55 : -1.15;
@@ -310,8 +352,92 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     }
   }
 
+  const addHole = (local: Vec3, zone: HitZone, size = 0.32) => {
+    if (holes.children.length >= 120) return;
+    const meta = { zone, side: local[0] < 0 ? 'L' : 'R' };
+    let n: Vec3;
+    if (zone === 'wing') n = [0, local[1] < -0.4 ? -1 : 1, 0];
+    else if (zone === 'engine') n = [0, 0.2, -1];
+    else if (zone === 'tail') n = [0, 0.35, 1];
+    else if (zone === 'pilot') n = [0, 1, 0.15];
+    else n = Math.abs(local[0]) > 0.25 ? [local[0] >= 0 ? 1 : -1, 0.15, 0] : [0, 1, 0];
+    const normal = new THREE.Vector3(n[0], n[1], n[2]).normalize();
+    const p = new THREE.Vector3(local[0], local[1], local[2]).addScaledVector(normal, 0.07);
+    const radius = size * (0.75 + Math.random() * 0.55);
+    const orient = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+    const spin = Math.random() * Math.PI * 2;
+
+    const scorch = new THREE.Mesh(new THREE.CircleGeometry(radius * 1.7, 8), scorchMat);
+    scorch.position.copy(p).addScaledVector(normal, 0.001);
+    scorch.quaternion.copy(orient);
+    scorch.rotateZ(spin);
+    scorch.scale.set(1, 0.8 + Math.random() * 0.5, 1);
+    scorch.renderOrder = 2;
+    scorch.userData = meta;
+    holes.add(scorch);
+
+    const hole = new THREE.Mesh(new THREE.CircleGeometry(radius, 7), holeMat);
+    hole.position.copy(p).addScaledVector(normal, 0.006);
+    hole.quaternion.copy(orient);
+    hole.rotateZ(spin);
+    hole.scale.set(1, 1 + Math.random() * 0.4, 1);
+    hole.renderOrder = 4;
+    hole.userData = meta;
+    holes.add(hole);
+
+    const rim = new THREE.Mesh(new THREE.RingGeometry(radius * 0.95, radius * 1.35, 7), rimMat);
+    rim.position.copy(p).addScaledVector(normal, 0.004);
+    rim.quaternion.copy(orient);
+    rim.rotateZ(spin);
+    rim.renderOrder = 3;
+    rim.userData = meta;
+    holes.add(rim);
+  };
+
+  const applySystems = (sys: Systems) => {
+    wingMeshes.L.visible = sys.wingL < 3;
+    wingMeshes.R.visible = sys.wingR < 3;
+    for (const f of fins) f.visible = sys.tail < 3;
+    const deadEngine = sys.engine >= 3;
+    prop.visible = !deadEngine;
+    for (const gl of glows) gl.visible = !deadEngine;
+    for (const c of holes.children) {
+      const zone = c.userData.zone as HitZone | undefined;
+      if (zone === 'wing') {
+        c.visible = !((sys.wingL >= 3 && c.userData.side === 'L') || (sys.wingR >= 3 && c.userData.side === 'R'));
+      } else if (zone === 'tail') {
+        c.visible = sys.tail < 3;
+      }
+    }
+  };
+
+  const resetDamage = () => {
+    wingMeshes.L.visible = true;
+    wingMeshes.R.visible = true;
+    for (const f of fins) f.visible = true;
+    prop.visible = true;
+    for (const gl of glows) gl.visible = true;
+    for (const child of [...holes.children]) {
+      const mesh = child as THREE.Mesh;
+      mesh.geometry?.dispose();
+    }
+    holes.clear();
+  };
+
   g.scale.setScalar(m.scale);
-  return { group: g, prop, glows, navLights, jet: isJet };
+  return {
+    group: g,
+    prop,
+    glows,
+    navLights,
+    jet: isJet,
+    holes,
+    wingL: wingMeshes.L,
+    wingR: wingMeshes.R,
+    addHole,
+    applySystems,
+    resetDamage,
+  };
 }
 
 function spanFor(style: WingStyle): number {

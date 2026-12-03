@@ -28,14 +28,23 @@ export const ZONE_MULT: Record<HitZone, number> = {
  * Aircraft are roughly: wings beyond |x| > 2.3, tail beyond z > 3.1,
  * prop engines in the nose (z < -2.7), jet engines at the rear (z > 2.0).
  */
-export function classifyHit(local: [number, number, number], kind: PlaneKind): HitZone {
-  const [x, y, z] = local;
+/** Keep an impact on the airframe instead of out on the collision sphere. */
+export function clampHitLocal(local: [number, number, number]): [number, number, number] {
+  return [
+    Math.max(-5.4, Math.min(5.4, local[0])),
+    Math.max(-1.5, Math.min(1.1, local[1])),
+    Math.max(-4.6, Math.min(4.5, local[2])),
+  ];
+}
+
+export function classifyHit(raw: [number, number, number], kind: PlaneKind): HitZone {
+  const [x, y, z] = clampHitLocal(raw);
   const ax = Math.abs(x);
   if (ax > 2.35) return 'wing';
   if (kind === 'jet' && z > 2.2 && ax < 1.25 && y < 0.65) return 'engine';
   if (z > 3.15 && ax < 2.2) return 'tail';
   if (kind === 'prop' && z < -2.7 && ax < 1.4) return 'engine';
-  if (z > -2.4 && z < 0.8 && y > 0.35 && ax < 1.0) return 'pilot';
+  if (z > -2.2 && z < -0.35 && y > 0.35 && y < 1.5 && ax < 0.95) return 'pilot';
   return 'fuselage';
 }
 

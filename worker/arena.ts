@@ -29,6 +29,7 @@ import {
   ZONE_MULT,
   addZoneDamage,
   classifyHit,
+  clampHitLocal,
   emptySystems,
   type HitZone,
   type Systems,
@@ -428,6 +429,7 @@ export class Arena {
       const pp: Vec3 = [Number(candidate[0]), Number(candidate[1]), Number(candidate[2])];
       if (pp.every((n) => Number.isFinite(n)) && Math.hypot(pp[0], pp[1], pp[2]) < 14) local = pp;
     }
+    local = clampHitLocal(local);
     const zone = classifyHit(local, planeOf(target.plane).model.kind);
     const point = add(target.pos, qRotate(target.q, local));
     const spec = planeOf(p.plane);

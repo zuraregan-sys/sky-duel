@@ -13,7 +13,7 @@ The plane has weight and energy, not just a camera:
 
 - **Energy** — thrust, parasitic drag, induced drag from hard turns, and gravity along the nose. Climb and the airspeed falls; dive and it builds. A sustained vertical climb bleeds down through the stall, drops the nose and forces a recovery dive.
 - **Stall** — below the wing's stall speed lift collapses: control authority drops hard, the nose wanders down, the airframe sinks, the screen buffets, a stall horn sounds and the **STALL** warning flashes. A short stall-hold keeps the recovery readable.
-- **Turn rate** — full stick at low speed gives the tightest radius (roughly `V/ω`); high speed stiffens the controls. Throttle has spool-up lag, velocity lags the nose, and the chase camera rolls and trails the aircraft.
+- **Turn rate** — full stick at low speed gives the tightest radius (roughly `V/ω`); high speed stiffens the controls. Throttle has spool-up lag, velocity lags the nose, and a 3/4 chase camera keeps the horizon readable while the aircraft's pitch, yaw and barrel rolls stay visible. **A/D** rolls the airframe and adds a sideways slip for breaking out of a firing line.
 - **G loading** — turning at speed pulls G; high-G turns bleed energy faster and shake the camera. The HUD shows live G.
 - **Damage consequences** — a damaged airframe changes how it flies, not just its HP.
 
@@ -39,7 +39,9 @@ Impacts are classified in the target's local frame, validated server-side:
 | **Tail** | reduced pitch/turn authority |
 | **Fuselage** | hull damage |
 
-The HUD **SYSTEMS** panel tracks ENG / WING / TAIL damage. Hits show a **WING / ENGINE / TAIL / PILOT** marker at the crosshair, and damaged planes trail smoke (and fire at critical engine damage).
+The HUD **SYSTEMS** panel tracks ENG / WING / TAIL damage. Every impact punches a visible hole and scorch into the airframe; losing a wing, fin or propeller is visible on the model itself. Damaged planes trail smoke (and fire at critical engine damage).
+
+![Battle damage](docs/damage.jpg)
 
 ## Aircraft (propellers → jets)
 
@@ -71,6 +73,7 @@ Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owne
 | --- | --- |
 | Mouse | Aim / steer |
 | `W` / `S` | Throttle up / down |
+| `A` / `D` | Roll / break-turn dodge |
 | Left mouse / `Space` | Cannons |
 | `R` | Reload |
 | `TAB` | Scoreboard |

@@ -125,6 +125,7 @@ export class UI {
     <div class="controls">
       <div><kbd>MOUSE</kbd><span>aim &amp; fly</span></div>
       <div><kbd>W</kbd><span>/</span><kbd>S</kbd><span>throttle</span></div>
+      <div><kbd>A</kbd><span>/</span><kbd>D</kbd><span>roll / dodge</span></div>
       <div><kbd>LMB</kbd><span>cannons</span></div>
       <div><kbd>R</kbd><span>reload</span></div>
       <div><kbd>TAB</kbd><span>scoreboard</span></div>

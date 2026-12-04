@@ -36,6 +36,7 @@ export interface FlightHud {
   target: { name: string; dist: number; alt: number; closure: number } | null;
   missiles: number;
   missileAmmo: number;
+  missileReload: number;
   lockPct: number;
   lockReady: boolean;
   lockName: string;
@@ -352,6 +353,7 @@ export class UI {
     <div class="missile-panel panel hidden" id="missile-panel" data-el="missile-panel">
       <div class="msl-head"><span data-i18n="hud.missiles">MISSILES</span><b data-el="hud-missiles">2</b></div>
       <div class="msl-lockbar"><i data-el="hud-lockbar"></i></div>
+      <div class="msl-reloadbar hidden" data-el="msl-reloadbar"><i data-el="hud-msl-reload"></i></div>
       <div class="msl-status" data-el="hud-lock-status">NO LOCK</div>
     </div>
   </div>
@@ -712,14 +714,18 @@ export class UI {
     this.el['touch-msl']?.classList.toggle('hidden', !hasMissiles);
     if (hasMissiles) {
       this.el['hud-missiles'].textContent = String(Math.max(0, f.missileAmmo));
+      const reloading = f.missileAmmo <= 0;
+      this.el['msl-reloadbar'].classList.toggle('hidden', !reloading);
+      this.el['hud-msl-reload'].style.width = `${Math.round(f.missileReload * 100)}%`;
       this.el['hud-lockbar'].style.width = `${Math.round(f.lockPct * 100)}%`;
       this.el['hud-lockbar'].classList.toggle('ready', f.lockReady);
       let status = t('hud.noLock');
-      if (f.lockReady) status = `${t('hud.locked')} · ${f.lockName || t('hud.targetFallback')} · F`;
+      if (reloading) status = t('hud.reloading');
+      else if (f.lockReady) status = `${t('hud.locked')} · ${f.lockName || t('hud.targetFallback')} · F`;
       else if (f.lockPct > 0) status = t('hud.locking', { pct: Math.round(f.lockPct * 100) });
       else if (f.lockReason) status = f.lockReason;
       this.el['hud-lock-status'].textContent = status;
-      this.el['hud-lock-status'].classList.toggle('ready', f.lockReady);
+      this.el['hud-lock-status'].classList.toggle('ready', f.lockReady && !reloading);
     }
     this.setStall(f.stall);
   }

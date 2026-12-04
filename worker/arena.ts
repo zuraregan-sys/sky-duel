@@ -72,6 +72,7 @@ const MISSILE_MAX_RANGE = 1750;
 const MISSILE_BOOST = 3.6;
 const MISSILE_MAX_G = 7.5;
 const MISSILE_DAMAGE = 78;
+const MISSILE_RELOAD_MS = 20000;
 
 interface BotState {
   dir: Vec3;
@@ -156,6 +157,8 @@ interface Player {
   /** Pilot who destroyed the engine, credited when the glide ends in a crash. */
   disabledBy: string;
   missilesLeft: number;
+  /** When an empty rack finishes reloading, or 0. */
+  missileReloadAt: number;
   lockTarget: string;
   lockSince: number;
   lastLockSent: number;
@@ -487,6 +490,7 @@ export class Arena {
       systems: emptySystems(),
       disabledBy: '',
       missilesLeft: 0,
+      missileReloadAt: 0,
       lockTarget: '',
       lockSince: 0,
       lastLockSent: 0,
@@ -578,13 +582,17 @@ export class Arena {
     if (p.bot) return;
     const ws = this.playerSocket.get(p.id);
     if (!ws) return;
+    const now = Date.now();
+    const reload = p.missileReloadAt
+      ? clamp(1 - (p.missileReloadAt - now) / MISSILE_RELOAD_MS, 0, 1)
+      : 0;
     const target = p.lockTarget ? this.players.get(p.lockTarget) : null;
     const spec = planeOf(p.plane);
     if (!target || !target.alive || spec.missiles <= 0) {
       p.lockTarget = '';
       p.lockSince = 0;
       p.lockReady = false;
-      this.send(ws, { t: 'lock', target: null, pct: 0, ready: false, ammo: p.missilesLeft, reason: p.lockReason, reasonKey: p.lockReasonKey });
+      this.send(ws, { t: 'lock', target: null, pct: 0, ready: false, ammo: p.missilesLeft, reload, reason: p.lockReason, reasonKey: p.lockReasonKey });
       p.lockReason = '';
       p.lockReasonKey = '';
       return;
@@ -596,7 +604,7 @@ export class Arena {
       p.lockReady = false;
       p.lockReason = check.reason;
       p.lockReasonKey = check.reasonKey;
-      this.send(ws, { t: 'lock', target: null, pct: 0, ready: false, ammo: p.missilesLeft, reason: p.lockReason, reasonKey: p.lockReasonKey });
+      this.send(ws, { t: 'lock', target: null, pct: 0, ready: false, ammo: p.missilesLeft, reload, reason: p.lockReason, reasonKey: p.lockReasonKey });
       p.lockReason = '';
       p.lockReasonKey = '';
       return;
@@ -609,6 +617,7 @@ export class Arena {
       pct,
       ready: p.lockReady,
       ammo: p.missilesLeft,
+      reload,
       reason: '',
       reasonKey: '',
       lockTime: check.lockTime,
@@ -705,6 +714,7 @@ export class Arena {
     this.missiles.set(missile.id, missile);
     p.missilesLeft--;
     p.lastMissileAt = now;
+    if (p.missilesLeft <= 0) p.missileReloadAt = now + MISSILE_RELOAD_MS;
     p.lockTarget = '';
     p.lockSince = 0;
     p.lockReady = false;
@@ -1080,6 +1090,7 @@ export class Arena {
     p.lastHit.clear();
     p.dmgBy.clear();
     p.missilesLeft = spec.missiles;
+    p.missileReloadAt = 0;
     p.lockTarget = '';
     p.lockSince = 0;
     p.lockReason = '';
@@ -1163,6 +1174,7 @@ export class Arena {
       systems: emptySystems(),
       disabledBy: '',
       missilesLeft: spec.missiles,
+      missileReloadAt: 0,
       lockTarget: '',
       lockSince: 0,
       lastLockSent: 0,
@@ -1381,6 +1393,7 @@ export class Arena {
     this.missiles.set(missile.id, missile);
     p.missilesLeft--;
     p.lastMissileAt = now;
+    if (p.missilesLeft <= 0) p.missileReloadAt = now + MISSILE_RELOAD_MS;
     this.broadcast({
       t: 'msl',
       id: missile.id,
@@ -1445,13 +1458,27 @@ export class Arena {
     if (now >= this.weatherUntil) this.rotateWeather(now);
     if (this.weather === 'storm' && now >= this.nextLightningAt) this.strikeLightning(now);
     for (const p of this.players.values()) {
+      if (
+        p.alive &&
+        p.missilesLeft <= 0 &&
+        p.missileReloadAt > 0 &&
+        now >= p.missileReloadAt
+      ) {
+        p.missilesLeft = planeOf(p.plane).missiles;
+        p.missileReloadAt = 0;
+        if (!p.bot) this.sendLock(p);
+      }
       if (!p.bot) {
         if (!p.alive) continue;
         if (p.pos[1] < 4) {
           this.kill(p, this.engineKiller(p), 'crash', now);
         } else if (terrainHeightAt(p.pos[0], p.pos[2]) > p.pos[1]) {
           this.kill(p, this.engineKiller(p), 'terrain', now);
-        } else if (planeOf(p.plane).missiles > 0 && p.missilesLeft > 0 && now - p.lastLockSent > 100) {
+        } else if (
+          planeOf(p.plane).missiles > 0 &&
+          (p.missilesLeft > 0 || p.missileReloadAt > 0) &&
+          now - p.lastLockSent > 100
+        ) {
           p.lastLockSent = now;
           this.sendLock(p);
         }

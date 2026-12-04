@@ -58,6 +58,7 @@ Only the F-4 Phantom and F-22 Raptor carry two guided missiles. Lock and launch 
 - The missile is a real world-space object: 3D body, exhaust plume, glowing motor, dense smoke trail and a launch flash. A recorded rocket-fire report plays at launch and a looping motor roars through the boost phase; both are spatialised, delayed by distance and fade as the missile runs out of energy.
 - **Both sides hear the lock:** the attacker's seeker and the target's cockpit warning use accelerating beeps that are time-scaled to the real lock timer, followed by a steady lock tone. The target also gets a `MISSILE INBOUND` alarm and toast when a missile actually leaves the rail.
 - The HUD missile panel shows remaining rounds, lock progress, lock state and the `F` prompt. Empty racks produce no lock tone or seeker cue, and an enemy with no missiles left cannot warn a target. Phantom and Raptor bots use the same seeker geometry and launch their own missiles, with a longer lock hold and cooldown.
+- **Automatic missile reload:** once the last missile leaves the rail, the empty racks reload on their own after 20 seconds — no `R` press needed. The missile panel turns amber, shows `RELOADING` and fills a reload bar while the aircraft is defenceless; ammo returns to the full rack automatically. Bots use the same timer.
 - **Leaving for the hangar mid-flight is a forfeit:** it counts as a death, credits the pilot who did the most damage, and still applies the respawn timer. The hangar cannot be used as a free repair or to dodge an incoming missile.
 
 ## Radar

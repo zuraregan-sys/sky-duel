@@ -1411,6 +1411,26 @@ kbd {
   box-shadow: 0 0 10px var(--red);
 }
 
+.msl-reloadbar {
+  height: 4px;
+  margin: 0 0 4px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.msl-reloadbar i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--amber);
+  box-shadow: 0 0 8px rgba(255, 190, 90, 0.5);
+  transition: width 0.15s linear;
+}
+
+.msl-reloadbar.hidden {
+  display: none;
+}
+
 .msl-status {
   font-family: var(--mono);
   font-size: 9.5px;

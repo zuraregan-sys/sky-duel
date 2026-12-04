@@ -491,7 +491,7 @@ export class Game {
   private missileVisuals = new Map<string, MissileVisual>();
   private fallingWrecks: FallingWreck[] = [];
   private debrisParts: DebrisPart[] = [];
-  private lockState = { target: '', pct: 0, ready: false, ammo: 0, reason: '' };
+  private lockState = { target: '', pct: 0, ready: false, ammo: 0, reload: 0, reason: '' };
   private lastLockRequest = 0;
   private lastLockTarget = '';
   private lastWarnAt = 0;
@@ -912,6 +912,7 @@ export class Game {
         this.lockState.pct = m.pct;
         this.lockState.ready = m.ready;
         this.lockState.ammo = m.ammo;
+        this.lockState.reload = m.reload ?? 0;
         this.lockState.reason = m.reasonKey ? t(m.reasonKey as I18nKey) : m.reason || '';
         this.sound.lockWarning(
           'own',
@@ -1147,7 +1148,7 @@ export class Game {
     this.alive = true;
     this.maxAmmo = spec.ammo;
     this.ammo = this.maxAmmo;
-    this.lockState = { target: '', pct: 0, ready: false, ammo: spec.missiles, reason: '' };
+    this.lockState = { target: '', pct: 0, ready: false, ammo: spec.missiles, reload: 0, reason: '' };
     this.lastLockTarget = '';
     this.reloading = false;
     this.nextShot = 0;
@@ -1202,7 +1203,7 @@ export class Game {
     this.aim = qForward(this.q);
     this.maxAmmo = planeOf(this.myPlane).ammo;
     this.ammo = this.maxAmmo;
-    this.lockState = { target: '', pct: 0, ready: false, ammo: planeOf(this.myPlane).missiles, reason: '' };
+    this.lockState = { target: '', pct: 0, ready: false, ammo: planeOf(this.myPlane).missiles, reload: 0, reason: '' };
     this.lastLockTarget = '';
     this.reloading = false;
     this.crashAt = 0;
@@ -3891,6 +3892,7 @@ export class Game {
       target,
       missiles: spec.missiles,
       missileAmmo: this.lockState.ammo,
+      missileReload: this.lockState.reload,
       lockPct: this.lockState.pct,
       lockReady: this.lockState.ready,
       lockName: this.remotes.get(this.lockState.target)?.name || '',

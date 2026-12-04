@@ -2546,9 +2546,9 @@ export class Game {
   private animateMesh(mesh: PlaneMesh | null, dt: number, throttle: number, now: number, gLoad = 1, stick = 0, bank = 0, speed = 0) {
     if (!mesh) return;
     mesh.flutter(now, speed);
-    const load = clamp((gLoad - 1) / 6, 0, 1.6);
-    const flexY = load * 0.95 + clamp(stick, 0, 1) * 0.12 + Math.sin(now * 0.017) * 0.02 * load;
-    const flexX = clamp(bank, -1.4, 1.4) * 0.3 * load;
+    const load = clamp((gLoad - 1) / 6, -0.45, 1.5);
+    const flexY = load * 0.95 + clamp(stick, 0, 1) * 0.12 + Math.sin(now * 0.017) * 0.02 * Math.abs(load);
+    const flexX = clamp(bank, -1.4, 1.4) * 0.22 * Math.abs(load);
     mesh.flex.value.x += (flexX - mesh.flex.value.x) * Math.min(1, dt * 5);
     mesh.flex.value.y += (flexY - mesh.flex.value.y) * Math.min(1, dt * 5);
     mesh.applyFlex();

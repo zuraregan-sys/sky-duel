@@ -708,8 +708,12 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
           `#include <begin_vertex>
            float flexAlong = position.z * position.z;
            float flexSpan = position.x * position.x;
-           transformed.x += uFlex.x * flexAlong * 0.012;
-           transformed.y += uFlex.y * (flexAlong * 0.013 + flexSpan * 0.018);
+           transformed.x += uFlex.x * flexAlong * 0.009;
+           // Positive load lifts the wingtips but lets the nose and tail droop,
+           // as the wing carry-through takes the lift. The old bend raised the
+           // whole airframe, so every pull looked like the fuselage was folding
+           // upwards.
+           transformed.y += uFlex.y * (flexSpan * 0.016 - flexAlong * 0.0038);
            float dentA = 1.0 - smoothstep(0.0, 1.0, length(position - uDentA.xyz) * 1.35);
            float dentB = 1.0 - smoothstep(0.0, 1.0, length(position - uDentB.xyz) * 1.35);
            float dentC = 1.0 - smoothstep(0.0, 1.0, length(position - uDentC.xyz) * 1.35);
@@ -1524,13 +1528,12 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     }
   }
   const applyFlex = () => {
-    const fx = flex.value.x * 0.012;
-    const fy = flex.value.y * 0.013;
-    const spanK = 1.38;
+    const fx = flex.value.x * 0.009;
+    const fy = flex.value.y * 0.016;
+    const fz = flex.value.y * 0.0038;
     for (const part of flexParts) {
-      const curve = part.z * part.z + part.x * part.x * spanK;
       part.obj.position.x = part.x + fx * part.z * part.z;
-      part.obj.position.y = part.y + fy * curve;
+      part.obj.position.y = part.y + fy * part.x * part.x - fz * part.z * part.z;
     }
     for (const hole of holes.children) {
       const base = hole.userData.flexBase as THREE.Vector3 | undefined;
@@ -1538,9 +1541,8 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
         hole.userData.flexBase = hole.position.clone();
         continue;
       }
-      const curve = base.z * base.z + base.x * base.x * spanK;
       hole.position.x = base.x + fx * base.z * base.z;
-      hole.position.y = base.y + fy * curve;
+      hole.position.y = base.y + fy * base.x * base.x - fz * base.z * base.z;
     }
   };
 

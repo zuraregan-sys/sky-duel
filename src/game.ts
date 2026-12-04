@@ -7,6 +7,7 @@ import { Sound } from './audio';
 import { Reticle, type ReticleTarget } from './reticle';
 import { SparkField } from './scene/streaks';
 import { SmokeRibbons } from './scene/ribbons';
+import { SpeedLines } from './speedlines';
 import { PLANES, planeOf, type PlaneSpec, type WeaponProfile } from '../shared/planes';
 import { terrainHeightAt } from '../shared/terrain';
 import type { Profile, RosterEntry, ServerMsg, SnapshotEntry } from '../shared/protocol';
@@ -388,6 +389,7 @@ function segmentSphere(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, rad
 export class Game {
   private world: World;
   private canvasEl!: HTMLCanvasElement;
+  private speedFx: SpeedLines;
   private ui: UI;
   private net = new Net();
   private sound = new Sound();
@@ -564,6 +566,7 @@ export class Game {
     const canvas = document.getElementById('scene') as HTMLCanvasElement;
     this.canvasEl = canvas;
     this.world = new World(canvas);
+    this.speedFx = new SpeedLines(document.getElementById('speedlines') as HTMLCanvasElement, this.touchMode);
     this.initSpeedLines();
     for (const tex of this.smokeTextures) {
       tex.wrapS = THREE.RepeatWrapping;
@@ -1316,6 +1319,7 @@ export class Game {
     this.mode = 'dead';
     this.alive = false;
     this.firing = false;
+    this.speedFx.clear();
     this.releasePointer();
     this.hp = 0;
     this.deathPos = [...this.pos] as Vec3;
@@ -1384,6 +1388,7 @@ export class Game {
       return;
     }
     this.mode = 'hangar';
+    this.speedFx.clear();
     this.releasePointer();
     this.pendingLaunch = false;
     this.alive = false;
@@ -1435,6 +1440,7 @@ export class Game {
       this.keys.clear();
       this.ui.setCrosshair(this.mouseScreen.x, this.mouseScreen.y, false);
       this.reticle.clear();
+      this.speedFx.clear();
       this.ui.showPause(this.profile);
       this.releasePointer();
     } else {
@@ -2057,6 +2063,21 @@ export class Game {
     this.speedLinePrimed = true;
     pos.needsUpdate = true;
     col.needsUpdate = true;
+  }
+
+  /**
+   * Border airflow: radial streaks at the frame edges that ramp in with
+   * airspeed and afterburner. Replaces the old FOV pump and G tunnel vision.
+   */
+  private updateBorderSpeedLines(dt: number) {
+    if (this.mode !== 'playing' || this.paused || !this.alive) {
+      this.speedFx.update(dt, 0);
+      return;
+    }
+    const spec = planeOf(this.myPlane);
+    const ratio = this.speed / Math.max(1, spec.speed);
+    const fast = clamp((ratio - 0.62) / 0.4, 0, 1);
+    this.speedFx.update(dt, fast * 0.85 + this.boostAmount * 0.45);
   }
 
   private createVaporTrail(): VaporTrail {
@@ -2826,13 +2847,9 @@ export class Game {
         cam.position.y += Math.cos(this.buffetPhase * 1.27) * amp;
       }
 
-      const targetFov =
-        58 +
-        clamp(this.speed / spec.speed, 0, 1.35) * 13 +
-        clamp((this.throttle - 0.7) / 0.3, 0, 1) * 6 +
-        clamp(this.gForce - 1, 0, 6) * 0.4 +
-        this.boostAmount * 7;
-      cam.fov += (clamp(targetFov, 58, 90) - cam.fov) * (1 - Math.exp(-dt * 2.5));
+      // Fixed cockpit FOV: speed is carried by the border airflow streaks and
+      // the world-space slipstream, not by a zooming lens.
+      cam.fov += (62 - cam.fov) * (1 - Math.exp(-dt * 2.5));
       cam.updateProjectionMatrix();
     } else if (this.mode === 'dead') {
       const target = this.spectateId ? this.remotes.get(this.spectateId) : null;
@@ -4046,6 +4063,7 @@ export class Game {
       this.updateRemotes(dt);
       this.updateCamera(dt);
       this.updateSpeedLines(dt);
+      this.updateBorderSpeedLines(dt);
       this.updateVaporTrails(dt);
       this.updateSunFlare();
       this.world.update(dt, new THREE.Vector3(this.pos[0], this.pos[1], this.pos[2]));
@@ -4113,9 +4131,6 @@ export class Game {
     }
 
     if (this.ui.state !== 'hangar') {
-      this.world.setGLoad(
-        this.mode === 'playing' && !this.paused ? clamp((this.gForce - 6.2) / 2.6, 0, 1) : 0,
-      );
       this.world.render();
     }
     requestAnimationFrame((t) => this.loop(t));

@@ -36,6 +36,16 @@ body {
   display: block;
 }
 
+/* Radial airflow streaks over the outer frame; HUD sits above it in the DOM. */
+#speedlines {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
 #ui {
   position: fixed;
   inset: 0;

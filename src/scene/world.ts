@@ -401,7 +401,7 @@ export class World {
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
     this.gradePass = new ShaderPass({
-      uniforms: { tDiffuse: { value: null }, uStorm: { value: 0 }, uG: { value: 0 } },
+      uniforms: { tDiffuse: { value: null }, uStorm: { value: 0 } },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
         void main() {
@@ -412,30 +412,11 @@ export class World {
       fragmentShader: /* glsl */ `
         uniform sampler2D tDiffuse;
         uniform float uStorm;
-        uniform float uG;
         varying vec2 vUv;
         void main() {
           vec4 c = texture2D(tDiffuse, vUv);
           vec3 col = c.rgb;
           vec2 q = vUv - 0.5;
-          float edge = smoothstep(0.16, 0.78, length(q) * 1.32);
-          // High-G tunnel vision: smear and desaturate the periphery while the
-          // centre of the canopy stays readable.
-          if (uG > 0.001) {
-            float amt = uG * edge;
-            vec3 acc = col;
-            float wsum = 1.0;
-            for (int i = 1; i <= 6; i++) {
-              float t = float(i) / 6.0;
-              float w = 1.0 - t * 0.72;
-              acc += texture2D(tDiffuse, vUv + q * t * 0.11 * amt).rgb * w;
-              wsum += w;
-            }
-            col = mix(col, acc / wsum, amt * 0.92);
-            float grey = dot(col, vec3(0.2126, 0.7152, 0.0722));
-            col = mix(col, vec3(grey), amt * 0.22);
-            col *= 1.0 - amt * 0.3;
-          }
           float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
           // Cool shadows, warm highlights.
           col = mix(col, col * vec3(0.94, 0.99, 1.06), (1.0 - l) * 0.28);
@@ -1418,11 +1399,6 @@ export class World {
 
   get storminess() {
     return this.weatherMix;
-  }
-
-  /** 0 = normal, 1 = edge-of-blackout blur at high sustained G. */
-  setGLoad(v: number) {
-    this.gradePass.uniforms.uG.value = v;
   }
 
   render() {

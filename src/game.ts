@@ -2139,6 +2139,22 @@ export class Game {
     this.lastHud = now;
     const spec = planeOf(this.myPlane);
     const hpTarget = Math.max(0, this.hp);
+    const velDir = this.speed > 0.5 ? norm(this.vel) : qForward(this.q);
+    const aoa = (Math.acos(clamp(dot(qForward(this.q), velDir), -1, 1)) * 180) / Math.PI;
+    const stallSpeed = Math.max(30, spec.speed * spec.stall);
+    let target: { name: string; dist: number; alt: number; closure: number } | null = null;
+    const rt = this.remotes.get(this.reticleTargetId);
+    if (rt && rt.alive) {
+      const tp: Vec3 = [rt.pos.x, rt.pos.y, rt.pos.z];
+      const to = norm(sub(tp, this.pos));
+      const tv = this.remoteVelocity(rt);
+      target = {
+        name: rt.name,
+        dist: dist(tp, this.pos),
+        alt: rt.pos.y - this.pos[1],
+        closure: dot(sub(this.vel, tv), to),
+      };
+    }
     this.ui.updateFlight({
       speed: this.speed,
       throttle: this.throttle,
@@ -2152,6 +2168,13 @@ export class Game {
       plane: this.myPlane,
       gforce: this.gForce,
       stall: this.stallAmount,
+      aoa,
+      vsi: this.vel[1],
+      mach: this.speed / 343,
+      rpm: spec.model.kind === 'prop' ? 1300 + this.throttle * 1500 + this.speed * 1.5 : 0,
+      energy: this.pos[1] + (this.speed * this.speed) / (2 * 9.81),
+      stallMargin: (this.speed - stallSpeed) * 3.6,
+      target,
     });
     this.ui.setPing(this.ping);
     if (this.mode === 'dead') {

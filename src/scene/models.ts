@@ -254,6 +254,8 @@ interface Airframe {
   scoop?: boolean;
   noseIntake?: boolean;
   sideIntakes?: boolean;
+  /** Under-wing radiator housings (Spitfire). */
+  radiators?: boolean;
   wing: WingCfg;
   wingPos: { y: number; z: number };
   tail: { span: number; root: number; tip: number; sweep: number; z: number; y: number };
@@ -305,6 +307,7 @@ function airframe(spec: PlaneSpec): Airframe {
           { z: 4.3, rx: 0.04, ry: 0.08 },
         ],
         cowl: { r: 0.77, len: 0.95, z: -3.6 },
+        radiators: true,
         wing: { span: 5.5, root: 2.9, tip: 0.42, sweep: 0.2, thickness: 0.2, style: 'elliptical' },
         wingPos: { y: -0.16, z: -0.3 },
         tail: { span: 2.15, root: 1.4, tip: 0.5, sweep: 0.5, z: 3.55, y: 0.08 },
@@ -412,7 +415,7 @@ function airframe(spec: PlaneSpec): Airframe {
           { z: 5.4, rx: 0.2, ry: 0.28 },
           { z: 6.0, rx: 0.06, ry: 0.1 },
         ],
-        noseIntake: true,
+        noseIntake: false,
         sideIntakes: true,
         wing: { span: 5.75, root: 3.45, tip: 1.05, sweep: 2.45, thickness: 0.13, style: 'swept' },
         wingPos: { y: -0.12, z: -0.6 },
@@ -435,7 +438,7 @@ function airframe(spec: PlaneSpec): Airframe {
           { z: 5.4, rx: 0.16, ry: 0.24 },
           { z: 6.1, rx: 0.04, ry: 0.06 },
         ],
-        noseIntake: true,
+        sideIntakes: true,
         wing: { span: 5.2, root: 5.0, tip: 0.75, sweep: 3.3, thickness: 0.12, style: 'delta' },
         wingPos: { y: -0.12, z: -0.7 },
         tail: { span: 2.3, root: 1.6, tip: 0.5, sweep: 1.0, z: 4.9, y: 0.08 },
@@ -625,6 +628,17 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   wingR.position.set(0.38, cfg.wingPos.y, cfg.wingPos.z);
   damageSurfaces.push(wingL, wingR);
 
+  // Spitfire-style under-wing radiator/oil-cooler housings.
+  if (cfg.radiators) {
+    for (const side of [-1, 1]) {
+      const x = side * 1.62;
+      const housing = add(new THREE.BoxGeometry(0.44, 0.17, 1.25), wingMat);
+      housing.position.set(x, cfg.wingPos.y - 0.19, cfg.wingPos.z + 0.25);
+      const mouth = add(new THREE.BoxGeometry(0.36, 0.12, 0.08), darkMat);
+      mouth.position.set(x, cfg.wingPos.y - 0.19, cfg.wingPos.z - 0.37);
+    }
+  }
+
   const wingTopY = (x: number) =>
     cfg.wingPos.y +
     wingDihedral(cfg.wing.style, x) +
@@ -638,7 +652,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       const line = add(new THREE.BoxGeometry(0.018, 0.012, 0.75), panelMat);
       line.position.set(
         side * (x + 0.38),
-        wingTopY(x) + 0.012,
+        wingTopY(x) + 0.02,
         cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span),
       );
       line.renderOrder = 2;
@@ -749,6 +763,34 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       sideStar.position.set(side * rad.rx * 1.02, 0.2, 1.4);
       sideStar.scale.setScalar(0.75);
       sideStar.renderOrder = 3;
+    }
+  } else if (spec.model.decal === 'usaf') {
+    // US national insignia: blue disc with a white star (and wing bars feel).
+    const blueMat = liveryMat('#1b3f8f');
+    const whiteMat = liveryMat('#e9e7df');
+    const wingStarGeo = new THREE.ShapeGeometry(starShape(0.44, 0.18));
+    for (const side of [-1, 1]) {
+      const x = 3.0;
+      const disc = circleDecal(0.52, '#1b3f8f');
+      disc.position.set(side * (x + 0.38), decalY(x) + 0.02, decalZ(x) + 0.1);
+      disc.renderOrder = 3;
+      g.add(disc);
+      const star = add(wingStarGeo, whiteMat);
+      star.rotation.set(-Math.PI / 2, 0, 0);
+      star.position.set(side * (x + 0.38), decalY(x) + 0.038, decalZ(x) + 0.1);
+      star.renderOrder = 4;
+      const rad = bodyRadiusAt(cfg.stations, 0.9);
+      const sideDisc = new THREE.Mesh(new THREE.CircleGeometry(0.38, 20), blueMat);
+      sideDisc.rotation.y = side * (Math.PI / 2);
+      sideDisc.position.set(side * rad.rx * 1.02, 0.22, 0.9);
+      sideDisc.renderOrder = 3;
+      g.add(sideDisc);
+      const sideStar = new THREE.Mesh(wingStarGeo, whiteMat);
+      sideStar.rotation.y = side * (Math.PI / 2);
+      sideStar.position.set(side * rad.rx * 1.038, 0.22, 0.9);
+      sideStar.scale.setScalar(0.7);
+      sideStar.renderOrder = 4;
+      g.add(sideStar);
     }
   }
 

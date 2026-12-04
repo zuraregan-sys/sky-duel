@@ -1,7 +1,7 @@
 export type PlaneKind = 'prop' | 'jet';
 export type WingStyle = 'straight' | 'elliptical' | 'gull' | 'swept' | 'delta';
 export type TailStyle = 'single' | 'twin';
-export type DecalStyle = 'stripes' | 'raf' | 'hinomaru' | 'star' | 'none';
+export type DecalStyle = 'stripes' | 'raf' | 'hinomaru' | 'star' | 'usaf' | 'none';
 
 export interface PlaneModel {
   kind: PlaneKind;
@@ -135,7 +135,7 @@ export const PLANES: PlaneSpec[] = [
     body: '#2f4266',
     accent: '#e6e0d2',
     tagline: 'Gull-wing heavy fighter. More armour, more cannon, more speed.',
-    model: { kind: 'prop', wing: 'gull', tail: 'single', engines: 1, canopy: 'framed', scale: 1.02, decal: 'none' },
+    model: { kind: 'prop', wing: 'gull', tail: 'single', engines: 1, canopy: 'framed', scale: 1.02, decal: 'usaf' },
   },
   {
     id: 'sabre',
@@ -158,7 +158,7 @@ export const PLANES: PlaneSpec[] = [
     body: '#cdd6dd',
     accent: '#e0b23a',
     tagline: 'First-generation jet. A clean jump in speed and firepower.',
-    model: { kind: 'jet', wing: 'swept', tail: 'single', engines: 1, canopy: 'bubble', scale: 1.0, decal: 'stripes' },
+    model: { kind: 'jet', wing: 'swept', tail: 'single', engines: 1, canopy: 'bubble', scale: 1.0, decal: 'usaf' },
   },
   {
     id: 'mig15',
@@ -204,7 +204,7 @@ export const PLANES: PlaneSpec[] = [
     body: '#5d6752',
     accent: '#d8c07a',
     tagline: 'Twin-engine heavyweight. More of everything the MiG offers.',
-    model: { kind: 'jet', wing: 'swept', tail: 'twin', engines: 2, canopy: 'framed', scale: 1.08, decal: 'none' },
+    model: { kind: 'jet', wing: 'swept', tail: 'twin', engines: 2, canopy: 'framed', scale: 1.08, decal: 'usaf' },
   },
   {
     id: 'raptor',

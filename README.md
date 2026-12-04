@@ -55,9 +55,18 @@ The north-up tactical radar shows more than bearing:
 - Off-range contacts are clamped to the rim with an outward chevron.
 - Compass ticks and N/E/S/W cardinals, plus a live nearest-enemy range under the scope.
 
+## Aircraft-specific HUD
+
+The instrument panel changes with the airframe instead of always showing the same six values:
+
+- **Tier 1 props** show the clean basic panel: speed, throttle, altitude, G, airframe and systems.
+- **Tier 2–3 props** add vertical speed, angle of attack and estimated propeller RPM, plus a brighter mechanical accent colour from the aircraft's livery.
+- **Tier 4–5 jets** switch to the digital panel and add Mach, specific energy, speed above stall and a target readout with range, relative altitude and closure rate. The target panel appears while a gun target is selected.
+- Each airframe supplies its own accent colour, era, short name and armament label (`6 x .50 CAL`, `2 x 20MM + 4 x .303`, etc.).
+
 ## Aircraft (propellers → jets)
 
-All silhouettes are procedural, with the cues of their real counterparts: smooth lofted fuselages, tapered airfoil wings, elliptical Spitfire wings, the Corsair's gull wing, swept Sabre and MiG wings, the Phantom's twin tails and the Raptor's delta planform. Panel seams, rivets, exhaust/oil streaks, canopies, exhaust stacks, belly scoop, pitot tubes and era-specific markings are modelled into the airframes.
+All silhouettes are procedural, with the cues of their real counterparts: smooth lofted fuselages, tapered airfoil wings, elliptical Spitfire wings, the Corsair's gull wing, swept Sabre and MiG wings, the Phantom's twin tails and the Raptor's delta planform. Panel seams, rivets, exhaust/oil streaks, canopies, exhaust stacks, belly scoop, pitot tubes and era-specific markings are modelled into the airframes. Recent accuracy pass: solid radomes and side intakes on the F-4/F-22 instead of the old nose intakes, Spitfire under-wing radiator housings, USAF star insignia on the Corsair/Sabre/Phantom, and correct 3/4-blade propeller counts. Decals use depth-write-off surface offsets so they do not z-fight.
 
 | Level | Aircraft | Price | Class |
 | --- | --- | --- | --- |

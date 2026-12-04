@@ -18,6 +18,18 @@ export interface FlightHud {
   plane: string;
   gforce: number;
   stall: number;
+  /** Angle of attack, degrees. */
+  aoa: number;
+  /** Vertical speed, m/s. */
+  vsi: number;
+  mach: number;
+  /** Propeller RPM estimate (0 for jets). */
+  rpm: number;
+  /** Specific energy, metres. */
+  energy: number;
+  /** Speed above stall, km/h. */
+  stallMargin: number;
+  target: { name: string; dist: number; alt: number; closure: number } | null;
 }
 
 const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -63,6 +75,7 @@ export class UI {
   private roster: RosterEntry[] = [];
   private hangarReturn: ScreenName = 'menu';
   private preview: HangarPreview;
+  private hudPlaneId = '';
 
   onPlay: () => void = () => {};
   onLaunch: () => void = () => {};
@@ -227,12 +240,26 @@ export class UI {
     </div>
     <div class="alt panel"><span>ALT</span><b data-el="hud-alt">0</b><em>M</em></div>
     <div class="alt panel"><span>G LOAD</span><b data-el="hud-g">1.0</b><em>G</em></div>
-    <div class="alt panel"><span>AIRFRAME</span><b data-el="hud-plane">MUSTANG</b></div>
+    <div class="alt panel"><span>AIRFRAME</span><b data-el="hud-plane">MUSTANG</b><em data-el="hud-era">1944</em></div>
+    <div class="airframe-meta" data-el="hud-gun">6 x .50 CAL</div>
     <div class="systems panel">
       <div class="sys-head"><span>SYSTEMS</span><b data-el="sys-status">NOMINAL</b></div>
       <div class="sys-row" data-el="sys-engine"><span>ENG</span><div class="segs"><i></i><i></i><i></i></div></div>
       <div class="sys-row" data-el="sys-wing"><span>WING</span><div class="segs"><i></i><i></i><i></i></div></div>
       <div class="sys-row" data-el="sys-tail"><span>TAIL</span><div class="segs"><i></i><i></i><i></i></div></div>
+    </div>
+    <div class="hud-data panel" data-el="hud-data">
+      <div class="data-row basic"><span>V/S</span><b data-el="hud-vsi">0</b><em>M/S</em></div>
+      <div class="data-row basic"><span>AOA</span><b data-el="hud-aoa">0</b><em>°</em></div>
+      <div class="data-row basic hud-rpm"><span>RPM</span><b data-el="hud-rpm">0</b></div>
+      <div class="data-row adv"><span>MACH</span><b data-el="hud-mach">0.00</b></div>
+      <div class="data-row adv"><span>ENERGY</span><b data-el="hud-energy">0</b><em>M</em></div>
+      <div class="data-row adv"><span>MARGIN</span><b data-el="hud-margin">0</b><em>KM/H</em></div>
+    </div>
+    <div class="target-panel panel hidden" data-el="target-panel">
+      <div class="target-head"><span>TARGET</span><b data-el="tgt-name">—</b></div>
+      <div class="target-row"><span>RNG</span><b data-el="tgt-range">—</b><span>ALT</span><b data-el="tgt-alt">—</b></div>
+      <div class="target-row"><span>Vc</span><b data-el="tgt-closure">—</b><em>M/S</em></div>
     </div>
   </div>
   <div class="hud-bottom">
@@ -501,6 +528,8 @@ export class UI {
   }
 
   updateFlight(f: FlightHud) {
+    const spec = PLANE_BY_ID[f.plane];
+    if (spec) this.applyHudTheme(spec);
     this.el['hud-speed'].textContent = fmt(f.speed * 3.6);
     this.el['hud-alt'].textContent = fmt(f.alt);
     this.el['hud-throttle'].style.width = `${Math.round(f.throttle * 100)}%`;
@@ -520,7 +549,52 @@ export class UI {
     this.el['hud-speed'].classList.toggle('stalling', f.stall > 0.12);
     this.el['hud-g'].textContent = f.gforce.toFixed(1);
     this.el['hud-g'].classList.toggle('high', f.gforce > 7.5);
+
+    this.el['hud-vsi'].textContent = `${f.vsi >= 0 ? '+' : ''}${f.vsi.toFixed(0)}`;
+    this.el['hud-vsi'].classList.toggle('down', f.vsi < -1);
+    this.el['hud-aoa'].textContent = String(Math.round(f.aoa));
+    this.el['hud-aoa'].classList.toggle('high', f.aoa > 14);
+    this.el['hud-rpm'].textContent = f.rpm > 0 ? String(Math.round(f.rpm)) : '--';
+    this.el['hud-mach'].textContent = f.mach.toFixed(2);
+    this.el['hud-energy'].textContent = fmt(f.energy);
+    this.el['hud-margin'].textContent = String(Math.round(f.stallMargin));
+    this.el['hud-margin'].classList.toggle('low', f.stallMargin < 40);
+
+    const target = f.target;
+    const advanced = (PLANE_BY_ID[f.plane]?.tier ?? 1) >= 4;
+    const tgtPanel = this.el['target-panel'];
+    tgtPanel.classList.toggle('hidden', !advanced || !target);
+    if (target) {
+      this.el['tgt-name'].textContent = target.name.toUpperCase();
+      this.el['tgt-range'].textContent = `${Math.round(target.dist)}M`;
+      this.el['tgt-alt'].textContent = `${target.alt >= 0 ? '▲' : '▼'}${Math.abs(Math.round(target.alt))}M`;
+      this.el['tgt-closure'].textContent = `${target.closure >= 0 ? '+' : ''}${Math.round(target.closure)}`;
+    }
     this.setStall(f.stall);
+  }
+
+  private applyHudTheme(spec: PlaneSpec) {
+    if (this.hudPlaneId === spec.id) return;
+    this.hudPlaneId = spec.id;
+    const hud = document.getElementById('hud');
+    if (!hud) return;
+    hud.classList.remove(
+      'hud-prop',
+      'hud-jet',
+      'hud-tier-1',
+      'hud-tier-2',
+      'hud-tier-3',
+      'hud-tier-4',
+      'hud-tier-5',
+      'hud-advanced',
+    );
+    hud.classList.add(spec.model.kind === 'jet' ? 'hud-jet' : 'hud-prop');
+    const tier = Math.min(5, Math.max(1, spec.tier));
+    hud.classList.add(`hud-tier-${tier}`);
+    if (tier >= 4) hud.classList.add('hud-advanced');
+    hud.style.setProperty('--hud-accent', spec.accent);
+    this.el['hud-era'].textContent = spec.era.split('·')[0].trim();
+    this.el['hud-gun'].textContent = spec.gunLabel;
   }
 
   setSystems(sys: { engine: number; wingL: number; wingR: number; tail: number }) {

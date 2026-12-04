@@ -74,6 +74,7 @@ interface Remote {
   systems: Systems;
   lastSmoke: number;
   lastHoleSmoke: number;
+  lastFireAt: number;
 }
 
 interface Bullet {
@@ -197,6 +198,7 @@ export class Game {
   private reticleTargetId = '';
   private lastSmokeAt = 0;
   private lastHoleSmokeAt = 0;
+  private lastCriticalFireAt = 0;
   private lastCrashBurstAt = 0;
   private lastAlarmAt = 0;
 
@@ -861,6 +863,7 @@ export class Game {
       systems: emptySystems(),
       lastSmoke: 0,
       lastHoleSmoke: 0,
+      lastFireAt: 0,
     };
     this.remotes.set(id, r);
     return r;
@@ -1348,6 +1351,15 @@ export class Game {
       r.tag.update(r.hp / Math.max(1, r.maxHp), d);
       this.animateMesh(r.mesh, dt, 0.85, performance.now());
       const holeNow = performance.now();
+      const burning = r.alive && r.hp > 0 && r.hp / Math.max(1, r.maxHp) <= 0.3;
+      r.mesh.fire.visible = burning;
+      if (burning) {
+        this.animateCriticalFire(r.mesh, holeNow);
+        if (holeNow - r.lastFireAt > 105) {
+          r.lastFireAt = holeNow;
+          this.emitFireTrail(r.mesh, [r.pos.x, r.pos.y, r.pos.z], [r.quat.x, r.quat.y, r.quat.z, r.quat.w], [0, 0, 0]);
+        }
+      }
       if (r.mesh.holePoints.length > 0 && holeNow - r.lastHoleSmoke > 190) {
         r.lastHoleSmoke = holeNow;
         this.emitHoleSmoke(r.mesh, [r.pos.x, r.pos.y, r.pos.z], [r.quat.x, r.quat.y, r.quat.z, r.quat.w], [0, 0, 0], 1);
@@ -1815,6 +1827,66 @@ export class Game {
     }
   }
 
+  private animateCriticalFire(mesh: PlaneMesh, now: number) {
+    mesh.fire.children.forEach((child) => {
+      const sprite = child as THREE.Sprite;
+      const base = (sprite.userData.base as number) || 2;
+      const phase = (sprite.userData.phase as number) || 0;
+      const flicker =
+        0.82 +
+        0.22 * Math.sin(now * 0.021 + phase) +
+        0.08 * Math.sin(now * 0.049 + phase * 2.1);
+      sprite.scale.setScalar(base * flicker);
+      const mat = sprite.material as THREE.SpriteMaterial;
+      mat.opacity = ((sprite.userData.baseOpacity as number) || 0.8) * (0.72 + flicker * 0.3);
+    });
+  }
+
+  private emitFireTrail(mesh: PlaneMesh, pos: Vec3, q: Quat, vel: Vec3) {
+    const points = mesh.firePoints;
+    const point = points[Math.floor(Math.random() * points.length)];
+    const world = add(pos, qRotate(q, scale(point, mesh.group.scale.x)));
+    this.addParticle(
+      new THREE.Vector3(world[0], world[1], world[2]),
+      new THREE.Vector3(
+        -vel[0] * 0.03 + (Math.random() - 0.5) * 1.6,
+        1.2 + Math.random() * 2.2,
+        -vel[2] * 0.03 + (Math.random() - 0.5) * 1.6,
+      ),
+      0.35 + Math.random() * 0.25,
+      1.2 + Math.random() * 0.8,
+      5 + Math.random() * 3,
+      this.fireTex,
+      true,
+      0xff8a2e,
+    );
+    if (Math.random() < 0.5) {
+      this.addParticle(
+        new THREE.Vector3(world[0], world[1], world[2]),
+        new THREE.Vector3((Math.random() - 0.5) * 1.4, 1.4 + Math.random() * 1.8, (Math.random() - 0.5) * 1.4),
+        1.2 + Math.random() * 0.8,
+        1.0,
+        7 + Math.random() * 3,
+        this.smokeTex,
+        false,
+        0x242628,
+        0.42,
+      );
+    }
+  }
+
+  private updateCriticalFire(now: number) {
+    if (!this.ownMesh) return;
+    const burning = this.alive && this.mode === 'playing' && this.hp > 0 && this.hp / Math.max(1, this.maxHp) <= 0.3;
+    this.ownMesh.fire.visible = burning;
+    if (!burning) return;
+    this.animateCriticalFire(this.ownMesh, now);
+    if (now - this.lastCriticalFireAt > 95) {
+      this.lastCriticalFireAt = now;
+      this.emitFireTrail(this.ownMesh, this.pos, this.visualQ, this.vel);
+    }
+  }
+
   private updateHoleSmoke(now: number) {
     if (!this.alive || this.mode !== 'playing' || !this.ownMesh) return;
     const damaged = this.ownMesh.holePoints.length > 0 || worstSystem(this.systems) > 0;
@@ -1938,11 +2010,19 @@ export class Game {
   private drawMinimap(now: number) {
     if (now - this.lastMap < 90) return;
     this.lastMap = now;
-    const contacts: Array<{ x: number; y: number; z: number; f: [number, number, number]; bot: boolean; id: string }> = [];
+    const contacts: Array<{ x: number; y: number; z: number; f: [number, number, number]; bot: boolean; id: string; burning: boolean }> = [];
     for (const r of this.remotes.values()) {
       if (!r.alive) continue;
       const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(r.quat);
-      contacts.push({ x: r.pos.x, y: r.pos.y, z: r.pos.z, f: [fwd.x, fwd.y, fwd.z], bot: r.bot, id: r.id });
+      contacts.push({
+        x: r.pos.x,
+        y: r.pos.y,
+        z: r.pos.z,
+        f: [fwd.x, fwd.y, fwd.z],
+        bot: r.bot,
+        id: r.id,
+        burning: r.hp / Math.max(1, r.maxHp) <= 0.3,
+      });
     }
     const f = qForward(this.visualQ);
     this.ui.drawMinimap(this.pos, f, contacts, this.myId, this.reticleTargetId);
@@ -1969,6 +2049,7 @@ export class Game {
     this.updateWrecks(dt);
     this.updateRipples(dt);
     this.updateHoleSmoke(now);
+    this.updateCriticalFire(now);
     this.updateOwnShadow();
     if (this.ui.state === 'hangar') this.ui.updateHangar(dt);
 

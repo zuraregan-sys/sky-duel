@@ -613,7 +613,7 @@ export class UI {
     return this.roster;
   }
 
-  drawMinimap(pos: [number, number, number], forward: [number, number, number], contacts: Array<{ x: number; y: number; z: number; f: [number, number, number]; bot: boolean; id: string }>, myId: string, selectedId = '') {
+  drawMinimap(pos: [number, number, number], forward: [number, number, number], contacts: Array<{ x: number; y: number; z: number; f: [number, number, number]; bot: boolean; id: string; burning: boolean }>, myId: string, selectedId = '') {
     const ctx = this.mmCtx;
     const w = this.minimap.width;
     const h = this.minimap.height;
@@ -734,6 +734,20 @@ export class UI {
         ctx.beginPath();
         ctx.arc(px, py, 8, 0, Math.PI * 2);
         ctx.stroke();
+      }
+
+      // Burning airframe: a pulsing ember halo marks an easy kill.
+      if (c.burning) {
+        const glow = 0.45 + 0.35 * Math.sin(now * 0.014 + px);
+        ctx.strokeStyle = `rgba(255,132,36,${glow})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(px, py, 10.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = `rgba(255,180,80,${0.55 + glow * 0.4})`;
+        ctx.beginPath();
+        ctx.arc(px, py - 11, 1.8, 0, Math.PI * 2);
+        ctx.fill();
       }
 
       // Selected contact ring

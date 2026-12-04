@@ -80,6 +80,7 @@ Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owne
 - **Armament counts matter visually:** each airframe fires the correct salvo size (Mustang and Corsair 6 x .50 cal, Spitfire 2 x 20 mm + 4 x .303, Zero 4 guns, MiG-15 3 cannon, Phantom/Raptor single Vulcan) at its own rate. Muzzle flashes, tracers and their glow/trail ribbons spawn from each barrel without multiplying damage.
 - **Voxel-style break-up:** a destroyed airframe hides the model and scatters chunky, tumbling airframe fragments with fire and smoke instead of a single clean explosion.
 - **Water impacts:** crashing into the sea raises a spray plume, mist, an expanding surface ripple and a dedicated splash sound instead of the explosion effect.
+- **Critical hull fire:** at 30% hull or below the airframe catches fire — attached flame sprites plus a trailing fire/smoke plume, and a pulsing ember ring on the radar — so opponents can see it is nearly dead.
 - **Recorded audio with a synthesised fallback:** CC0 recordings of a propeller loop, an F-22 turbine idle, a cannon shot, an explosion and a metal impact are bundled under `public/audio` (see [CREDITS.md](CREDITS.md)). The engine is pitched by RPM in real time; distant gunfire and explosions are delayed by the speed of sound, panned by direction and lose their highs over distance. Synthetic layers remain as a fallback if the files cannot load, and wind, buffet, stall horn, damage alarm and level-up complete the mix.
 
 ## Hangar and progression

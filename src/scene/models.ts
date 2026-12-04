@@ -16,6 +16,10 @@ export interface PlaneMesh {
   muzzles: Vec3[];
   /** Local-space centres of the bullet holes, for smoke wisps. */
   holePoints: Vec3[];
+  /** Attached flame sprites, shown when the airframe is critically damaged. */
+  fire: THREE.Group;
+  /** Local-space flame origins, for trailing fire/smoke particles. */
+  firePoints: Vec3[];
   addHole(local: Vec3, zone: HitZone, size?: number): void;
   applySystems(sys: Systems): void;
   resetDamage(): void;
@@ -480,6 +484,25 @@ function starShape(outer: number, inner: number) {
 /* ------------------------------------------------------------------ builder */
 
 let detailCache: THREE.CanvasTexture | null = null;
+let flameCache: THREE.CanvasTexture | null = null;
+
+function flameTexture(): THREE.CanvasTexture {
+  if (flameCache) return flameCache;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(32, 34, 2, 32, 32, 31);
+  g.addColorStop(0, 'rgba(255,255,235,1)');
+  g.addColorStop(0.25, 'rgba(255,226,140,0.95)');
+  g.addColorStop(0.6, 'rgba(255,130,40,0.55)');
+  g.addColorStop(1, 'rgba(255,60,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  flameCache = tex;
+  return tex;
+}
 
 export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): PlaneMesh {
   const cfg = airframe(spec);
@@ -854,6 +877,37 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     }
   }
 
+  // ---------------------------------------------------------- critical fire
+  const engineZ = cfg.prop ? cfg.prop.z + 0.9 : cfg.nozzles ? cfg.nozzles.z + 0.2 : 2.6;
+  const firePoints: Vec3[] = [
+    [0, 0.5, engineZ],
+    [0, 0.24, engineZ + 0.95],
+    [0.6, 0.18, 1.0],
+  ];
+  const fire = new THREE.Group();
+  fire.name = 'fire';
+  fire.visible = false;
+  const flame = flameTexture();
+  firePoints.forEach((p, i) => {
+    const mat = new THREE.SpriteMaterial({
+      map: flame,
+      color: i === 0 ? 0xffa63a : i === 1 ? 0xffd36a : 0xff7a22,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      opacity: i === 0 ? 0.8 : i === 1 ? 0.62 : 0.52,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.set(p[0], p[1], p[2]);
+    sprite.scale.setScalar(i === 0 ? 2.5 : i === 1 ? 1.8 : 1.35);
+    sprite.renderOrder = 6;
+    sprite.userData.base = sprite.scale.x;
+    sprite.userData.baseOpacity = mat.opacity;
+    sprite.userData.phase = i * 2.3;
+    fire.add(sprite);
+  });
+  g.add(fire);
+
   // ---------------------------------------------------------- damage geometry
   const holes = new THREE.Group();
   holes.name = 'holes';
@@ -960,6 +1014,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     }
     holes.clear();
     holePoints.length = 0;
+    fire.visible = false;
   };
 
   g.scale.setScalar(spec.model.scale);
@@ -974,6 +1029,8 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     wingR,
     muzzles,
     holePoints,
+    fire,
+    firePoints,
     addHole,
     applySystems,
     resetDamage,

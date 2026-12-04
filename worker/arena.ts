@@ -413,7 +413,8 @@ export class Arena {
     p.fireCd = now + (1000 / spec.fireRate) * 0.7;
     const pos: Vec3 = [Number(m.p?.[0]) || 0, Number(m.p?.[1]) || 0, Number(m.p?.[2]) || 0];
     const dir: Vec3 = norm([Number(m.d?.[0]) || 0, Number(m.d?.[1]) || 0, Number(m.d?.[2]) || -1]);
-    this.broadcast({ t: 'shot', id: p.id, p: pos, d: dir, s: p.speed }, ws);
+    const n = clamp(Math.round(Number(m.n) || 1), 1, 6);
+    this.broadcast({ t: 'shot', id: p.id, p: pos, d: dir, s: p.speed, n }, ws);
   }
 
   private onHit(ws: WebSocket, m: any) {

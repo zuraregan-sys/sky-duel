@@ -73,16 +73,35 @@ interface Remote {
   alive: boolean;
   systems: Systems;
   lastSmoke: number;
+  lastHoleSmoke: number;
 }
 
 interface Bullet {
   mesh: THREE.Mesh;
+  trail: THREE.Line;
+  trailPts: THREE.Vector3[];
   pos: THREE.Vector3;
   prev: THREE.Vector3;
   vel: THREE.Vector3;
   life: number;
   mine: boolean;
   dmg: number;
+}
+
+interface Wreck {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  spin: THREE.Vector3;
+  life: number;
+  maxLife: number;
+}
+
+interface Ripple {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+  from: number;
+  to: number;
 }
 
 interface Particle {
@@ -92,6 +111,7 @@ interface Particle {
   maxLife: number;
   size0: number;
   size1: number;
+  opacity: number;
 }
 
 function radialTexture(inner: string, mid: string, outer: string): THREE.Texture {
@@ -176,6 +196,8 @@ export class Game {
   private lastKillFlashAt = 0;
   private reticleTargetId = '';
   private lastSmokeAt = 0;
+  private lastHoleSmokeAt = 0;
+  private lastCrashBurstAt = 0;
   private lastAlarmAt = 0;
 
   // mode
@@ -204,21 +226,31 @@ export class Game {
   private remotes = new Map<string, Remote>();
   private bullets: Bullet[] = [];
   private particles: Particle[] = [];
-  private bulletGeo = new THREE.BoxGeometry(0.26, 0.26, 7);
+  private wrecks: Wreck[] = [];
+  private ripples: Ripple[] = [];
+  private bulletGeo = new THREE.BoxGeometry(0.26, 0.26, 9);
+  private bulletGlowGeo = new THREE.BoxGeometry(0.72, 0.72, 19);
   private tracerOwn = new THREE.MeshBasicMaterial({ color: 0x9ff4ff, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.95 });
   private tracerEnemy = new THREE.MeshBasicMaterial({ color: 0xffb35e, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.95 });
+  private tracerOwnGlow = new THREE.MeshBasicMaterial({ color: 0x6fdcff, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.16, depthWrite: false });
+  private tracerEnemyGlow = new THREE.MeshBasicMaterial({ color: 0xff9a4a, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.14, depthWrite: false });
+  private trailOwn = new THREE.LineBasicMaterial({ color: 0x9ff4ff, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false });
+  private trailEnemy = new THREE.LineBasicMaterial({ color: 0xffb35e, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false });
   private fireTex = radialTexture('rgba(255,255,235,1)', 'rgba(255,168,60,0.85)', 'rgba(255,60,0,0)');
   private smokeTex = radialTexture('rgba(120,120,120,0.55)', 'rgba(80,80,80,0.35)', 'rgba(40,40,40,0)');
+  private splashTex = radialTexture('rgba(255,255,255,0.95)', 'rgba(170,230,255,0.6)', 'rgba(120,200,235,0)');
+  private wreckGeo = new THREE.BoxGeometry(1, 1, 1);
+  private wreckMats = new Map<string, THREE.MeshStandardMaterial>();
   private ringTex = (() => {
     const c = document.createElement('canvas');
     c.width = c.height = 128;
     const ctx = c.getContext('2d')!;
     const g = ctx.createRadialGradient(64, 64, 24, 64, 64, 62);
     g.addColorStop(0, 'rgba(255,255,255,0)');
-    g.addColorStop(0.55, 'rgba(255,240,210,0)');
-    g.addColorStop(0.78, 'rgba(255,225,175,0.7)');
-    g.addColorStop(0.92, 'rgba(255,190,120,0.25)');
-    g.addColorStop(1, 'rgba(255,170,90,0)');
+    g.addColorStop(0.55, 'rgba(255,255,255,0)');
+    g.addColorStop(0.78, 'rgba(255,255,255,0.75)');
+    g.addColorStop(0.92, 'rgba(255,255,255,0.3)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 128, 128);
     const tex = new THREE.CanvasTexture(c);
@@ -503,7 +535,7 @@ export class Game {
         this.onSnapshot(m);
         break;
       case 'shot':
-        this.onEnemyShot(m.id, m.p, m.d, m.s);
+        this.onEnemyShot(m.id, m.p, m.d, m.s, m.n ?? 1);
         break;
       case 'dmg':
         if (m.id === this.myId) {
@@ -716,10 +748,13 @@ export class Game {
     this.ui.setStall(0);
     this.sound.setStall(false);
     this.ui.updateRespawn(RESPAWN_MS / 1000);
-    this.sound.explosion(1, 0, 0);
-    this.explode(this.pos, 1.2);
+    if (reason === 'crash') {
+      this.lastCrashBurstAt = performance.now();
+      this.splash(this.deathPos, 1.5);
+      this.sound.splash(1, 0, 0);
+      this.spawnWreck(this.deathPos, this.visualQ, this.myPlane, this.vel);
+    }
     this.shake = 1.8;
-    void reason;
   }
 
   private requestRespawn(force = false) {
@@ -825,6 +860,7 @@ export class Game {
       alive: false,
       systems: emptySystems(),
       lastSmoke: 0,
+      lastHoleSmoke: 0,
     };
     this.remotes.set(id, r);
     return r;
@@ -895,14 +931,35 @@ export class Game {
     } else {
       this.ui.killfeed(`${feedName(m.victimName, m.victim === this.myId)} <span class="kf-icon">⌁</span> <span class="kf-sys">SPLASHED</span>`, m.victim === this.myId ? 'death' : 'normal');
     }
-    this.explode(m.pos, 1);
+    const victim = this.remotes.get(m.victim);
+    const own = m.victim === this.myId;
+    const vq: Quat = own
+      ? this.visualQ
+      : victim
+        ? [victim.quat.x, victim.quat.y, victim.quat.z, victim.quat.w]
+        : [0, 0, 0, 1];
+    const wreckVel: Vec3 = own ? this.vel : [0, 0, 0];
+    const burstNow = performance.now();
     const d = Math.hypot(m.pos[0] - this.pos[0], m.pos[1] - this.pos[1], m.pos[2] - this.pos[2]);
-    if (d < 1300) {
-      const { pan, dist: blastDist } = this.soundPos(m.pos);
-      this.sound.explosion(1, pan, blastDist);
+    if (m.reason === 'crash') {
+      // A water impact is a splash, not a fireball.
+      if (!(own && burstNow - this.lastCrashBurstAt < 1500)) {
+        this.splash(m.pos, own ? 1.5 : 1.2);
+        this.spawnWreck(m.pos, vq, m.victimPlane, wreckVel, 0.55);
+        if (d < 1300) {
+          const { pan, dist: blastDist } = this.soundPos(m.pos);
+          this.sound.splash(1, pan, blastDist);
+        }
+      }
+    } else {
+      this.explode(m.pos, 1);
+      this.spawnWreck(m.pos, vq, m.victimPlane, wreckVel);
+      if (d < 1300) {
+        const { pan, dist: blastDist } = this.soundPos(m.pos);
+        this.sound.explosion(1, pan, blastDist);
+      }
     }
 
-    const victim = this.remotes.get(m.victim);
     if (victim) {
       victim.alive = false;
       victim.mesh.group.visible = false;
@@ -928,11 +985,18 @@ export class Game {
     }
   }
 
-  private onEnemyShot(id: string, p: Vec3, d: Vec3, speed: number) {
+  private onEnemyShot(id: string, p: Vec3, d: Vec3, speed: number, n = 1) {
     const from = new THREE.Vector3(p[0], p[1], p[2]);
-    const dir = new THREE.Vector3(d[0], d[1], d[2]);
+    const dir = new THREE.Vector3(d[0], d[1], d[2]).normalize();
+    const side = new THREE.Vector3(0, 1, 0).cross(dir).normalize();
     const spec = planeOf(this.remotes.get(id)?.plane || 'mustang');
-    this.spawnBulletMesh(from, dir.multiplyScalar(spec.bulletSpeed + Math.max(0, speed * 0.4)), false, 0);
+    const count = Math.max(1, Math.min(6, Math.round(n)));
+    for (let i = 0; i < count; i++) {
+      const offset = (i - (count - 1) / 2) * 0.85;
+      const origin = from.clone().addScaledVector(side, offset);
+      const shotDir = dir.clone().addScaledVector(side, offset * 0.0012).normalize();
+      this.spawnBulletMesh(origin, shotDir.multiplyScalar(spec.bulletSpeed + Math.max(0, speed * 0.4)), false, 0);
+    }
     const { pan, dist: shotDist } = this.soundPos(p);
     if (shotDist < 1400) this.sound.gun(false, pan, shotDist);
   }
@@ -1134,12 +1198,25 @@ export class Game {
     this.ammo--;
     // Guns are fixed to the airframe: the gun reticle is the true firing line.
     const fireDir = qForward(this.q);
-    const muzzle = add(add(this.pos, scale(fireDir, 7.5)), scale(qUp(this.visualQ), -0.4));
-    const vel = add(scale(fireDir, spec.bulletSpeed), this.vel);
-    this.spawnBulletMesh(new THREE.Vector3(...muzzle), new THREE.Vector3(...vel), true, spec.dmg);
-    this.net.send({ t: 'shot', p: muzzle, d: fireDir });
+    const muzzleLocals = this.ownMesh?.muzzles?.length ? this.ownMesh.muzzles : [[0, -0.4, -5] as Vec3];
+    const count = Math.min(muzzleLocals.length, 6);
+    const scaleModel = spec.model.scale;
+    const right = qRight(this.visualQ);
+    let firstMuzzle: Vec3 = this.pos;
+    for (let i = 0; i < count; i++) {
+      const local = scale(muzzleLocals[i], scaleModel);
+      const muzzle = add(this.pos, qRotate(this.visualQ, local));
+      if (i === 0) firstMuzzle = muzzle;
+      const spread = local[0] * 0.0009;
+      const dir = norm([fireDir[0] + right[0] * spread, fireDir[1] + right[1] * spread, fireDir[2] + right[2] * spread]);
+      const vel = add(scale(dir, spec.bulletSpeed), this.vel);
+      // Only the primary barrel applies damage; the rest are tracers, so the
+      // salvo looks like the real battery without multiplying DPS.
+      this.spawnBulletMesh(new THREE.Vector3(...muzzle), new THREE.Vector3(...vel), true, i === 0 ? spec.dmg : 0);
+      this.muzzleAt(muzzle);
+    }
+    this.net.send({ t: 'shot', p: firstMuzzle, d: fireDir, n: count });
     this.sound.gun(true, 0, 0);
-    this.muzzleAt(muzzle);
     if (this.ammo <= 0) this.startReload(now);
   }
 
@@ -1152,11 +1229,24 @@ export class Game {
   private spawnBulletMesh(pos: THREE.Vector3, vel: THREE.Vector3, mine: boolean, dmg: number) {
     if (this.bullets.length > 240) return;
     const mesh = new THREE.Mesh(this.bulletGeo, mine ? this.tracerOwn : this.tracerEnemy);
+    const glow = new THREE.Mesh(this.bulletGlowGeo, mine ? this.tracerOwnGlow : this.tracerEnemyGlow);
+    glow.renderOrder = 1;
+    mesh.add(glow);
     mesh.position.copy(pos);
     mesh.lookAt(pos.clone().add(vel));
     this.world.scene.add(mesh);
+
+    const trailPts = Array.from({ length: 7 }, () => pos.clone());
+    const trailGeo = new THREE.BufferGeometry().setFromPoints(trailPts);
+    const trail = new THREE.Line(trailGeo, mine ? this.trailOwn : this.trailEnemy);
+    trail.frustumCulled = false;
+    trail.renderOrder = 1;
+    this.world.scene.add(trail);
+
     this.bullets.push({
       mesh,
+      trail,
+      trailPts,
       pos: pos.clone(),
       prev: pos.clone(),
       vel: vel.clone(),
@@ -1173,6 +1263,14 @@ export class Game {
       b.pos.addScaledVector(b.vel, dt);
       b.life -= dt;
       b.mesh.position.copy(b.pos);
+      for (let p = b.trailPts.length - 1; p > 0; p--) b.trailPts[p].copy(b.trailPts[p - 1]);
+      b.trailPts[0].copy(b.pos);
+      const attr = b.trail.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let p = 0; p < b.trailPts.length; p++) {
+        const pt = b.trailPts[p];
+        attr.setXYZ(p, pt.x, pt.y, pt.z);
+      }
+      attr.needsUpdate = true;
       let hit = false;
       if (b.mine) {
         for (const r of this.remotes.values()) {
@@ -1180,23 +1278,29 @@ export class Game {
           if (segmentSphere(b.prev, b.pos, r.pos, HIT_RADIUS)) {
             hit = true;
             const point = closestOnSegment(b.prev, b.pos, r.pos);
-            const localQ: Quat = [r.quat.x, r.quat.y, r.quat.z, r.quat.w];
-            const raw = qRotate(qConj(localQ), [point.x - r.pos.x, point.y - r.pos.y, point.z - r.pos.z]);
-            const local = clampHitLocal([raw[0], raw[1], raw[2]]);
-            const zone = classifyHit(local, planeOf(r.plane).model.kind);
-            const impact = new THREE.Vector3(...add([r.pos.x, r.pos.y, r.pos.z], qRotate(localQ, local)));
-            this.net.send({ t: 'hit', target: r.id, dmg: b.dmg, local });
-            this.hitSpark(impact);
-            this.ui.hitZone(systemsLabel(zone), zone, this.mouseScreen.x, this.mouseScreen.y);
-            this.ui.hitMarker();
-            this.sound.hit(zone);
-            this.lastLocalHitAt = performance.now();
+            if (b.dmg > 0) {
+              const localQ: Quat = [r.quat.x, r.quat.y, r.quat.z, r.quat.w];
+              const raw = qRotate(qConj(localQ), [point.x - r.pos.x, point.y - r.pos.y, point.z - r.pos.z]);
+              const local = clampHitLocal([raw[0], raw[1], raw[2]]);
+              const zone = classifyHit(local, planeOf(r.plane).model.kind);
+              const impact = new THREE.Vector3(...add([r.pos.x, r.pos.y, r.pos.z], qRotate(localQ, local)));
+              this.net.send({ t: 'hit', target: r.id, dmg: b.dmg, local });
+              this.hitSpark(impact);
+              this.ui.hitZone(systemsLabel(zone), zone, this.mouseScreen.x, this.mouseScreen.y);
+              this.ui.hitMarker();
+              this.sound.hit(zone);
+              this.lastLocalHitAt = performance.now();
+            } else {
+              this.hitSpark(point);
+            }
             break;
           }
         }
       }
       if (hit || b.life <= 0 || b.pos.y < 0) {
         this.world.scene.remove(b.mesh);
+        this.world.scene.remove(b.trail);
+        b.trail.geometry.dispose();
         this.bullets.splice(i, 1);
       }
     }
@@ -1243,6 +1347,11 @@ export class Game {
       const d = dist([r.pos.x, r.pos.y, r.pos.z], this.pos);
       r.tag.update(r.hp / Math.max(1, r.maxHp), d);
       this.animateMesh(r.mesh, dt, 0.85, performance.now());
+      const holeNow = performance.now();
+      if (r.mesh.holePoints.length > 0 && holeNow - r.lastHoleSmoke > 190) {
+        r.lastHoleSmoke = holeNow;
+        this.emitHoleSmoke(r.mesh, [r.pos.x, r.pos.y, r.pos.z], [r.quat.x, r.quat.y, r.quat.z, r.quat.w], [0, 0, 0], 1);
+      }
       if (worstSystem(r.systems) > 0 && performance.now() - r.lastSmoke > 120) {
         r.lastSmoke = performance.now();
         this.remoteDamageSmoke(r);
@@ -1417,6 +1526,191 @@ export class Game {
     this.addParticle(p.clone(), new THREE.Vector3(0, 0, 0), 0.42, 6, 68 * Math.max(0.7, power), this.ringTex, true, 0xffd8a8);
   }
 
+  private splash(pos: Vec3, power = 1) {
+    const p = new THREE.Vector3(pos[0], Math.max(1, pos[1]), pos[2]);
+    for (let i = 0; i < 38; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 4 + Math.random() * 18 * power;
+      const vel = new THREE.Vector3(Math.cos(a) * r, 12 + Math.random() * 30 * power, Math.sin(a) * r);
+      this.addParticle(
+        p.clone(),
+        vel,
+        0.7 + Math.random() * 1.0,
+        1.2 + Math.random() * 1.8,
+        7 + Math.random() * 9,
+        this.splashTex,
+        true,
+        0xd8f4ff,
+      );
+    }
+    for (let i = 0; i < 15; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const d = Math.random() * 7;
+      this.addParticle(
+        p.clone().add(new THREE.Vector3(Math.cos(a) * d, 0, Math.sin(a) * d)),
+        new THREE.Vector3(Math.cos(a) * 5, 3 + Math.random() * 7, Math.sin(a) * 5),
+        1.6 + Math.random() * 1.4,
+        2 + Math.random() * 3,
+        14 + Math.random() * 3,
+        this.smokeTex,
+        false,
+        0xd4e7f2,
+        0.32,
+      );
+    }
+    // Expanding horizontal ripple, built from a flat plane rather than a camera-facing sprite.
+    const ringMat = new THREE.MeshBasicMaterial({
+      map: this.ringTex,
+      color: 0xbfe8ff,
+      transparent: true,
+      opacity: 0.8,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const ring = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(p.x, 0.65, p.z);
+    ring.scale.setScalar(7);
+    this.world.scene.add(ring);
+    this.ripples.push({ mesh: ring, life: 0.9, maxLife: 0.9, from: 7, to: 95 * Math.max(0.7, power) });
+
+    this.blastLight.position.set(p.x, 2, p.z);
+    this.blastLight.intensity = 1.2;
+  }
+
+  private updateRipples(dt: number) {
+    for (let i = this.ripples.length - 1; i >= 0; i--) {
+      const r = this.ripples[i];
+      r.life -= dt;
+      const t = clamp(1 - r.life / r.maxLife, 0, 1);
+      const s = r.from + (r.to - r.from) * (1 - Math.pow(1 - t, 2));
+      r.mesh.scale.set(s, s, 1);
+      (r.mesh.material as THREE.MeshBasicMaterial).opacity = 0.8 * (1 - t);
+      if (r.life <= 0) {
+        this.world.scene.remove(r.mesh);
+        (r.mesh.material as THREE.Material).dispose();
+        r.mesh.geometry.dispose();
+        this.ripples.splice(i, 1);
+      }
+    }
+  }
+
+  private wreckMaterial(color: string) {
+    let mat = this.wreckMats.get(color);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({ color, roughness: 0.58, metalness: 0.35, flatShading: true });
+      this.wreckMats.set(color, mat);
+    }
+    return mat;
+  }
+
+  /** Break the airframe into chunky, tumbling fragments instead of a clean pop. */
+  private spawnWreck(pos: Vec3, q: Quat, planeId: string, baseVel: Vec3, power = 1) {
+    const spec = planeOf(planeId);
+    const s = spec.model.scale;
+    const palette = [spec.body, spec.body, spec.accent, '#1c2125'];
+    const pieces: Array<{ local: Vec3; size: Vec3 }> = [];
+    for (let i = 0; i < 8; i++) {
+      pieces.push({
+        local: [(Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.7, -4.4 + i * 1.25],
+        size: [0.38 + Math.random() * 0.3, 0.32 + Math.random() * 0.3, 0.55 + Math.random() * 0.5],
+      });
+    }
+    for (const side of [-1, 1]) {
+      for (let j = 0; j < 4; j++) {
+        pieces.push({
+          local: [side * (1.35 + j * 1.05), (Math.random() - 0.5) * 0.12, (Math.random() - 0.5) * 1.5],
+          size: [0.58 + Math.random() * 0.3, 0.12, 0.6 + Math.random() * 0.5],
+        });
+      }
+    }
+    for (const side of [-1, 1]) {
+      pieces.push({
+        local: [side * 1.1, 0.9, 3.9 + Math.random() * 0.4],
+        size: [0.7, 0.35, 0.45],
+      });
+    }
+    for (let i = 0; i < 2; i++) {
+      pieces.push({
+        local: [(Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 0.5, -5.2 - i * 0.35],
+        size: [0.5, 0.4, 0.7],
+      });
+    }
+
+    for (const piece of pieces) {
+      const world = add(pos, qRotate(q, scale(piece.local, s)));
+      const mat = this.wreckMaterial(palette[Math.floor(Math.random() * palette.length)]);
+      const mesh = new THREE.Mesh(this.wreckGeo, mat);
+      mesh.position.set(world[0], world[1], world[2]);
+      mesh.scale.set(piece.size[0] * s, piece.size[1] * s, piece.size[2] * s);
+      mesh.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+      mesh.castShadow = true;
+      this.world.scene.add(mesh);
+      const out = norm([world[0] - pos[0], world[1] - pos[1] + 1.5, world[2] - pos[2]]);
+      this.wrecks.push({
+        mesh,
+        vel: new THREE.Vector3(
+          baseVel[0] * 0.5 + out[0] * (7 + Math.random() * 16) * power,
+          baseVel[1] * 0.3 + out[1] * (5 + Math.random() * 12) * power + 4,
+          baseVel[2] * 0.5 + out[2] * (7 + Math.random() * 16) * power,
+        ),
+        spin: new THREE.Vector3((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9),
+        life: 3.2 + Math.random() * 1.6,
+        maxLife: 4.8,
+      });
+    }
+    for (let i = 0; i < 5; i++) {
+      this.addParticle(
+        new THREE.Vector3(pos[0] + (Math.random() - 0.5) * 6, pos[1] + (Math.random() - 0.5) * 3, pos[2] + (Math.random() - 0.5) * 6),
+        new THREE.Vector3((Math.random() - 0.5) * 4, 2 + Math.random() * 3, (Math.random() - 0.5) * 4),
+        1.4 + Math.random(),
+        1.5,
+        9,
+        this.smokeTex,
+        false,
+        0x2a2c2d,
+        0.5,
+      );
+    }
+    if (power > 0.7) {
+      for (let i = 0; i < 4; i++) {
+        this.addParticle(
+          new THREE.Vector3(pos[0] + (Math.random() - 0.5) * 4, pos[1] + (Math.random() - 0.5) * 2, pos[2] + (Math.random() - 0.5) * 4),
+          new THREE.Vector3((Math.random() - 0.5) * 3, 1 + Math.random() * 3, (Math.random() - 0.5) * 3),
+          0.5 + Math.random() * 0.4,
+          1.5,
+          7,
+          this.fireTex,
+          true,
+        );
+      }
+    }
+  }
+
+  private updateWrecks(dt: number) {
+    for (let i = this.wrecks.length - 1; i >= 0; i--) {
+      const w = this.wrecks[i];
+      w.life -= dt;
+      w.vel.y -= 19 * dt;
+      w.vel.multiplyScalar(1 - dt * 0.55);
+      w.mesh.position.addScaledVector(w.vel, dt);
+      w.mesh.rotation.x += w.spin.x * dt;
+      w.mesh.rotation.y += w.spin.y * dt;
+      w.mesh.rotation.z += w.spin.z * dt;
+      if (w.mesh.position.y < 0.4) {
+        w.mesh.position.y = 0.4;
+        w.vel.y *= -0.18;
+        w.vel.x *= 0.62;
+        w.vel.z *= 0.62;
+        w.spin.multiplyScalar(0.7);
+      }
+      if (w.life <= 0) {
+        this.world.scene.remove(w.mesh);
+        this.wrecks.splice(i, 1);
+      }
+    }
+  }
   private hitSpark(pos: THREE.Vector3) {
     for (let i = 0; i < 5; i++) {
       const vel = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(16 + Math.random() * 26);
@@ -1478,8 +1772,9 @@ export class Game {
     tex: THREE.Texture,
     additive: boolean,
     color = 0xffffff,
+    opacity = 0.9,
   ) {
-    if (this.particles.length > 210) return;
+    if (this.particles.length > 320) return;
     const mat = new THREE.SpriteMaterial({
       map: tex,
       color: new THREE.Color(color),
@@ -1492,26 +1787,59 @@ export class Game {
     sprite.position.copy(pos);
     sprite.scale.setScalar(s0);
     this.world.scene.add(sprite);
-    this.particles.push({ sprite, vel: vel.clone(), life, maxLife: life, size0: s0, size1: s1 });
+    this.particles.push({ sprite, vel: vel.clone(), life, maxLife: life, size0: s0, size1: s1, opacity });
+  }
+
+  private emitHoleSmoke(mesh: PlaneMesh, pos: Vec3, q: Quat, vel: Vec3, max = 2) {
+    const pts = mesh.holePoints;
+    if (!pts.length) return;
+    const count = Math.min(max, pts.length);
+    for (let i = 0; i < count; i++) {
+      const local = pts[Math.floor(Math.random() * pts.length)];
+      const world = add(pos, qRotate(q, scale(local, mesh.group.scale.x)));
+      this.addParticle(
+        new THREE.Vector3(world[0], world[1], world[2]),
+        new THREE.Vector3(
+          -vel[0] * 0.025 + (Math.random() - 0.5) * 1.2,
+          0.5 + Math.random() * 1.2,
+          -vel[2] * 0.025 + (Math.random() - 0.5) * 1.2,
+        ),
+        0.9 + Math.random() * 0.8,
+        0.3 + Math.random() * 0.2,
+        1.6 + Math.random() * 1.4,
+        this.smokeTex,
+        false,
+        0x6c7276,
+        0.38,
+      );
+    }
+  }
+
+  private updateHoleSmoke(now: number) {
+    if (!this.alive || this.mode !== 'playing' || !this.ownMesh) return;
+    const damaged = this.ownMesh.holePoints.length > 0 || worstSystem(this.systems) > 0;
+    if (!damaged || now - this.lastHoleSmokeAt < 170) return;
+    this.lastHoleSmokeAt = now;
+    this.emitHoleSmoke(this.ownMesh, this.pos, this.visualQ, this.vel, 2);
   }
 
   private emitOwnDamageSmoke() {
-    const q = this.visualQ;
     const sys = this.systems;
-    const back = -0.12;
+    if (sys.engine <= 0) return;
+    const q = this.visualQ;
     const heavy = sys.engine >= 2;
     const origin = add(this.pos, qRotate(q, [0, 0.15, 2.9]));
     const vel = new THREE.Vector3(
-      -this.vel[0] * 0.06 + (Math.random() - 0.5) * 3,
-      2 + Math.random() * 3,
-      -this.vel[2] * 0.06 + (Math.random() - 0.5) * 3,
+      -this.vel[0] * 0.06 + (Math.random() - 0.5) * 2,
+      1.5 + Math.random() * 2,
+      -this.vel[2] * 0.06 + (Math.random() - 0.5) * 2,
     );
     this.addParticle(
-      new THREE.Vector3(origin[0], origin[1] + back, origin[2]),
+      new THREE.Vector3(origin[0], origin[1] - 0.12, origin[2]),
       vel,
       1.1 + Math.random() * 0.7,
-      1.6,
-      heavy ? 20 : 11,
+      1.0,
+      heavy ? 12 : 7,
       this.smokeTex,
       false,
       heavy ? 0x1c1c1c : 0x4a4a4a,
@@ -1522,40 +1850,26 @@ export class Game {
         new THREE.Vector3(...firePos),
         new THREE.Vector3((Math.random() - 0.5) * 2, 1, (Math.random() - 0.5) * 2),
         0.35,
-        1.4,
-        5,
+        1.2,
+        4,
         this.fireTex,
         true,
-      );
-    }
-    if (sys.wingL > 0 || sys.wingR > 0) {
-      const side = sys.wingL > 0 ? -1 : 1;
-      const wp = add(this.pos, qRotate(q, [side * 4.1, 0.1, 0.8]));
-      this.addParticle(
-        new THREE.Vector3(...wp),
-        new THREE.Vector3((Math.random() - 0.5) * 2, 1.5, (Math.random() - 0.5) * 2),
-        0.8,
-        1.2,
-        7,
-        this.smokeTex,
-        false,
-        0x3c3c3c,
       );
     }
   }
 
   private remoteDamageSmoke(r: Remote) {
+    if (r.systems.engine <= 0) return;
     const q: Quat = [r.quat.x, r.quat.y, r.quat.z, r.quat.w];
     const sys = r.systems;
-    const local: Vec3 = sys.engine > 0 ? [0, 0.15, 3.0] : [sys.wingL > 0 ? -3.8 : 3.8, 0, 0.8];
-    const p = add([r.pos.x, r.pos.y, r.pos.z], qRotate(q, local));
+    const p = add([r.pos.x, r.pos.y, r.pos.z], qRotate(q, [0, 0.15, 3.0]));
     const f = qForward(q);
     this.addParticle(
       new THREE.Vector3(p[0], p[1], p[2]),
       new THREE.Vector3(-f[0] * 4 + (Math.random() - 0.5) * 2, 1.4, -f[2] * 4 + (Math.random() - 0.5) * 2),
       1.1,
-      1.4,
-      sys.engine >= 2 ? 14 : 8,
+      1.0,
+      sys.engine >= 2 ? 10 : 6,
       this.smokeTex,
       false,
       sys.engine >= 2 ? 0x202020 : 0x4c4c4c,
@@ -1565,8 +1879,8 @@ export class Game {
         new THREE.Vector3(p[0], p[1], p[2]),
         new THREE.Vector3((Math.random() - 0.5) * 2, 1.2, (Math.random() - 0.5) * 2),
         0.3,
-        1.2,
-        4,
+        1.0,
+        3.5,
         this.fireTex,
         true,
       );
@@ -1584,7 +1898,7 @@ export class Game {
       p.sprite.position.y += dt * (p.size1 > 20 ? 2 : 0);
       const s = p.size0 + (p.size1 - p.size0) * t;
       p.sprite.scale.setScalar(s);
-      p.sprite.material.opacity = clamp(1 - t, 0, 1) * 0.9;
+      p.sprite.material.opacity = clamp(1 - t, 0, 1) * p.opacity;
       if (p.life <= 0) {
         this.world.scene.remove(p.sprite);
         p.sprite.material.dispose();
@@ -1652,6 +1966,9 @@ export class Game {
 
     this.updateBullets(dt);
     this.updateParticles(dt);
+    this.updateWrecks(dt);
+    this.updateRipples(dt);
+    this.updateHoleSmoke(now);
     this.updateOwnShadow();
     if (this.ui.state === 'hangar') this.ui.updateHangar(dt);
 

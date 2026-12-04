@@ -36,7 +36,7 @@ export type ServerMsg =
   | { t: 'welcome'; id: string; you: Profile; roster: RosterEntry[]; self: { p: Vec3; q: Quat; plane: string } }
   | { t: 'roster'; players: RosterEntry[] }
   | SnapshotMsg
-  | { t: 'shot'; id: string; p: Vec3; d: Vec3; s: number }
+  | { t: 'shot'; id: string; p: Vec3; d: Vec3; s: number; n?: number }
   | { t: 'dmg'; id: string; hp: number; by: string | null; zone: HitZone; p: Vec3 }
   | { t: 'sys'; id: string; sys: Systems }
   | { t: 'kill'; killer: string | null; victim: string; killerName: string; victimName: string; victimPlane: string; pos: Vec3; reason: string; zone?: HitZone }
@@ -50,7 +50,7 @@ export type ServerMsg =
 export type ClientMsg =
   | { t: 'hello'; id: string; name: string; plane: string }
   | { t: 'state'; p: Vec3; q: Quat; s: number; th: number }
-  | { t: 'shot'; p: Vec3; d: Vec3 }
+  | { t: 'shot'; p: Vec3; d: Vec3; n?: number }
   | { t: 'hit'; target: string; dmg: number; local: Vec3 }
   | { t: 'missile'; target: string }
   | { t: 'crash' }

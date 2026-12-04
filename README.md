@@ -41,7 +41,7 @@ Impacts are classified in the target's local frame, validated server-side:
 | **Tail** | reduced pitch/turn authority |
 | **Fuselage** | hull damage |
 
-The HUD **SYSTEMS** panel tracks ENG / WING / TAIL damage. Every impact punches a visible hole and scorch into the airframe; losing a wing, fin or propeller is visible on the model itself. Damaged planes trail smoke (and fire at critical engine damage).
+The HUD **SYSTEMS** panel tracks ENG / WING / TAIL damage. Every impact punches a visible hole and scorch into the airframe; each hole also leaks a thin smoke wisp, so a damaged aircraft trails smoke from where it was actually hit. Losing a wing, fin or propeller is visible on the model itself. Damaged engines add heavier smoke (and fire at critical damage).
 
 ![Battle damage](docs/damage.jpg)
 
@@ -67,6 +67,9 @@ Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owne
 - WebSocket free-for-all on a Cloudflare Durable Object, 12 pilot slots, server-side hit validation and cockpit/pilot checks.
 - Three AI aces fill the arena. They fly slower than a player, make aim errors, miss often, break defensively when you get on their six, and sometimes dogfight each other.
 - Kill feed, scoreboard (`TAB`), assists, hit markers, tactical minimap, damage vignette and respawn flow.
+- **Armament counts matter visually:** each airframe fires the correct salvo size (Mustang and Corsair 6 x .50 cal, Spitfire 2 x 20 mm + 4 x .303, Zero 4 guns, MiG-15 3 cannon, Phantom/Raptor single Vulcan) at its own rate. Muzzle flashes, tracers and their glow/trail ribbons spawn from each barrel without multiplying damage.
+- **Voxel-style break-up:** a destroyed airframe hides the model and scatters chunky, tumbling airframe fragments with fire and smoke instead of a single clean explosion.
+- **Water impacts:** crashing into the sea raises a spray plume, mist, an expanding surface ripple and a dedicated splash sound instead of the explosion effect.
 - **Recorded audio with a synthesised fallback:** CC0 recordings of a propeller loop, an F-22 turbine idle, a cannon shot, an explosion and a metal impact are bundled under `public/audio` (see [CREDITS.md](CREDITS.md)). The engine is pitched by RPM in real time; distant gunfire and explosions are delayed by the speed of sound, panned by direction and lose their highs over distance. Synthetic layers remain as a fallback if the files cannot load, and wind, buffet, stall horn, damage alarm and level-up complete the mix.
 
 ## Hangar and progression

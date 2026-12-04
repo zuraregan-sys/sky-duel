@@ -39,7 +39,6 @@ export class Sound {
     hurt: null as AudioBuffer | null,
   };
   private ready = false;
-  private gunBody: AudioBuffer | null = null;
 
   private kind: PlaneKind | null = null;
   private engineSrc: AudioBufferSourceNode | null = null;
@@ -148,11 +147,10 @@ export class Sound {
     const jetStart = Math.min(3, Math.max(0, jet.duration - 6));
     const jetLen = Math.min(6, jet.duration - jetStart);
     this.buffers.jetLoop = this.loopify(this.normalize(this.slice(jet, jetStart, jetLen), 0.72));
-    // Keep one synthetic report as a low-frequency pressure layer: it gives the
-    // recorded burst weight without the plastic "pop" of the old sample.
-    this.gunBody = this.buffers.guns[0] ?? null;
-    const shots = this.splitGunShots(gun);
-    this.buffers.guns = shots.length ? shots : [this.normalize(this.slice(gun, 0, Math.min(0.45, gun.duration)), 0.9)];
+    // Cut individual reports out of the recorded burst. Keep them short: a
+    // long slice carries the next rounds and turns every shot into a burst.
+    const shots = this.splitGunShots(gun, 4, 0.14);
+    this.buffers.guns = shots.length ? shots : [this.normalize(this.slice(gun, 0, Math.min(0.18, gun.duration)), 0.85)];
     this.buffers.explosions = [this.normalize(explosion, 0.95)];
     const ping = this.normalize(impact, 0.85);
     for (const zone of ['wing', 'engine', 'pilot', 'tail', 'fuselage'] as const) {
@@ -175,12 +173,27 @@ export class Sound {
     return out;
   }
 
+  /** Downmix so a stereo recording cannot phase against the pan node. */
+  private mono(buf: AudioBuffer): AudioBuffer {
+    if (buf.numberOfChannels === 1) return buf;
+    const ctx = this.ctx!;
+    const out = ctx.createBuffer(1, buf.length, buf.sampleRate);
+    const dst = out.getChannelData(0);
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const src = buf.getChannelData(ch);
+      for (let i = 0; i < src.length; i++) dst[i] += src[i];
+    }
+    const inv = 1 / buf.numberOfChannels;
+    for (let i = 0; i < dst.length; i++) dst[i] *= inv;
+    return out;
+  }
+
   /** Apply very short fades so a sliced shot cannot click at the seams. */
   private fadeShot(buf: AudioBuffer): AudioBuffer {
     const ctx = this.ctx!;
     const out = ctx.createBuffer(buf.numberOfChannels, buf.length, buf.sampleRate);
     const fadeIn = Math.min(buf.length, Math.floor(buf.sampleRate * 0.0025));
-    const fadeOut = Math.min(buf.length, Math.floor(buf.sampleRate * 0.07));
+    const fadeOut = Math.min(buf.length, Math.floor(buf.sampleRate * 0.035));
     for (let ch = 0; ch < buf.numberOfChannels; ch++) {
       const src = buf.getChannelData(ch);
       const dst = out.getChannelData(ch);
@@ -192,13 +205,13 @@ export class Sound {
   }
 
   /**
-   * A recorded burst contains several reports. Split out the first few so the
-   * cannon gets per-shot variation without changing pitch (pitch shifting is
-   * what makes gun samples sound like toys).
+   * A recorded burst contains several reports. Split out the first few as
+   * separate one-shot reports; each slice stops before the next round starts.
    */
-  private splitGunShots(buf: AudioBuffer, max = 5): AudioBuffer[] {
-    const data = buf.getChannelData(0);
-    const sr = buf.sampleRate;
+  private splitGunShots(buf: AudioBuffer, max = 4, maxDur = 0.14): AudioBuffer[] {
+    const src = this.mono(buf);
+    const data = src.getChannelData(0);
+    const sr = src.sampleRate;
     const win = Math.max(1, Math.round(sr * 0.004));
     const env: number[] = [];
     for (let i = 0; i + win <= data.length; i += win) {
@@ -212,7 +225,7 @@ export class Sound {
     const threshold = maxPeak * 0.3;
     const starts: number[] = [];
     let last = -999;
-    const gap = Math.round(0.075 / 0.004);
+    const gap = Math.round(0.07 / 0.004);
     for (let i = 1; i < env.length; i++) {
       if (env[i] >= threshold && env[i] >= env[i - 1] && i - last >= gap) {
         starts.push((i * win) / sr);
@@ -222,11 +235,13 @@ export class Sound {
     }
     if (!starts.length) starts.push(0);
     const shots: AudioBuffer[] = [];
-    for (const t of starts) {
-      const start = Math.max(0, t - 0.012);
-      const dur = Math.min(0.5, buf.duration - start);
+    for (let i = 0; i < starts.length; i++) {
+      const t = starts[i];
+      const start = Math.max(0, t - 0.01);
+      const next = starts[i + 1] ?? src.duration;
+      const dur = Math.min(maxDur, Math.max(0.07, next - start - 0.012), src.duration - start);
       if (dur < 0.06) continue;
-      shots.push(this.normalize(this.fadeShot(this.slice(buf, start, dur)), 0.92));
+      shots.push(this.normalize(this.fadeShot(this.slice(src, start, dur)), 0.82));
     }
     return shots;
   }
@@ -883,24 +898,55 @@ export class Sound {
   gun(own = true, pan = 0, dist = 0) {
     if (!this.ready) return;
     const buf = pick(this.buffers.guns);
-    const vol = own ? 0.56 : clamp(0.55 / (1 + dist / 240), 0.02, 0.42);
+    const vol = own ? 0.5 : clamp(0.5 / (1 + dist / 240), 0.02, 0.4);
     this.playBuffer(buf, {
       gain: vol,
-      rate: 0.975 + Math.random() * 0.05,
+      rate: 0.99 + Math.random() * 0.02,
       pan,
       delay: own ? 0 : Math.min(0.6, dist / 343),
-      lowpass: own ? 15000 : clamp(9000 / (1 + dist / 450), 700, 9000),
-      reverb: own ? 0.05 : 0.14,
+      lowpass: own ? 14000 : clamp(8000 / (1 + dist / 450), 600, 8000),
+      reverb: own ? 0.05 : 0.16,
     });
-    if (own && this.gunBody) {
-      this.playBuffer(this.gunBody, {
-        gain: 0.1,
-        rate: 0.52 + Math.random() * 0.05,
-        pan,
-        lowpass: 420,
-        reverb: 0.02,
-      });
-    }
+  }
+
+  splash(power = 1, pan = 0, dist = 0) {
+    const ctx = this.ctx;
+    if (!this.ready || !ctx || !this.master || !this.noise) return;
+    const t = ctx.currentTime + Math.min(0.5, dist / 343);
+    const vol = clamp((0.75 * power) / (1 + dist / 210), 0.03, 1);
+
+    const spray = ctx.createBufferSource();
+    spray.buffer = this.noise;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(dist > 500 ? 700 : 1700, t);
+    bp.frequency.exponentialRampToValueAtTime(420, t + 0.45);
+    bp.Q.value = 0.65;
+    const sprayGain = ctx.createGain();
+    sprayGain.gain.setValueAtTime(0.0001, t);
+    sprayGain.gain.exponentialRampToValueAtTime(vol * 0.9, t + 0.012);
+    sprayGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.8);
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = clamp(pan, -1, 1);
+    spray.connect(bp);
+    bp.connect(sprayGain);
+    sprayGain.connect(panner);
+    panner.connect(this.master);
+    spray.start(t, Math.random() * Math.max(0.1, this.noise.duration - 0.9));
+    spray.stop(t + 0.85);
+
+    const thump = ctx.createOscillator();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(130, t);
+    thump.frequency.exponentialRampToValueAtTime(42, t + 0.35);
+    const thumpGain = ctx.createGain();
+    thumpGain.gain.setValueAtTime(0.0001, t);
+    thumpGain.gain.exponentialRampToValueAtTime(vol * 0.6, t + 0.01);
+    thumpGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+    thump.connect(thumpGain);
+    thumpGain.connect(panner);
+    thump.start(t);
+    thump.stop(t + 0.5);
   }
 
   explosion(volume = 1, pan = 0, dist = 0) {

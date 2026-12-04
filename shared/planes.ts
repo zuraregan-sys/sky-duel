@@ -31,6 +31,10 @@ export interface PlaneSpec {
   dmg: number;
   /** Shots per second. */
   fireRate: number;
+  /** Number of barrels that fire together (visual salvo). */
+  guns: number;
+  /** Human-readable armament, e.g. "6 x .50 CAL". */
+  gunLabel: string;
   bulletSpeed: number;
   /** Speed below which lift collapses, as a fraction of top speed. */
   stall: number;
@@ -55,6 +59,8 @@ export const PLANES: PlaneSpec[] = [
     hp: 105,
     dmg: 9.5,
     fireRate: 6,
+    guns: 6,
+    gunLabel: '6 x .50 CAL',
     bulletSpeed: 430,
     stall: 0.34,
     body: '#d9dee3',
@@ -76,6 +82,8 @@ export const PLANES: PlaneSpec[] = [
     hp: 108,
     dmg: 9.8,
     fireRate: 6.2,
+    guns: 6,
+    gunLabel: '2 x 20MM + 4 x .303',
     bulletSpeed: 440,
     stall: 0.33,
     body: '#6f7c4c',
@@ -97,6 +105,8 @@ export const PLANES: PlaneSpec[] = [
     hp: 112,
     dmg: 10.2,
     fireRate: 6.4,
+    guns: 4,
+    gunLabel: '2 x 20MM + 2 x 7.7MM',
     bulletSpeed: 450,
     stall: 0.32,
     body: '#d6cfba',
@@ -118,6 +128,8 @@ export const PLANES: PlaneSpec[] = [
     hp: 118,
     dmg: 10.8,
     fireRate: 6.6,
+    guns: 6,
+    gunLabel: '6 x .50 CAL',
     bulletSpeed: 460,
     stall: 0.32,
     body: '#2f4266',
@@ -139,6 +151,8 @@ export const PLANES: PlaneSpec[] = [
     hp: 122,
     dmg: 11.4,
     fireRate: 6.9,
+    guns: 6,
+    gunLabel: '6 x .50 CAL',
     bulletSpeed: 480,
     stall: 0.31,
     body: '#cdd6dd',
@@ -160,6 +174,8 @@ export const PLANES: PlaneSpec[] = [
     hp: 126,
     dmg: 12,
     fireRate: 7.1,
+    guns: 3,
+    gunLabel: '1 x 37MM + 2 x 23MM',
     bulletSpeed: 495,
     stall: 0.31,
     body: '#b9c2c8',
@@ -181,6 +197,8 @@ export const PLANES: PlaneSpec[] = [
     hp: 132,
     dmg: 12.6,
     fireRate: 7.3,
+    guns: 1,
+    gunLabel: '1 x 20MM VULCAN',
     bulletSpeed: 510,
     stall: 0.30,
     body: '#5d6752',
@@ -202,6 +220,8 @@ export const PLANES: PlaneSpec[] = [
     hp: 138,
     dmg: 13.2,
     fireRate: 7.5,
+    guns: 1,
+    gunLabel: '1 x 20MM VULCAN',
     bulletSpeed: 525,
     stall: 0.30,
     body: '#7d858e',

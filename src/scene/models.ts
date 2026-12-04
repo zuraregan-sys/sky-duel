@@ -12,6 +12,10 @@ export interface PlaneMesh {
   holes: THREE.Group;
   wingL: THREE.Mesh;
   wingR: THREE.Mesh;
+  /** Local-space muzzle tips, used for flashes and tracer origins. */
+  muzzles: Vec3[];
+  /** Local-space centres of the bullet holes, for smoke wisps. */
+  holePoints: Vec3[];
   addHole(local: Vec3, zone: HitZone, size?: number): void;
   applySystems(sys: Systems): void;
   resetDamage(): void;
@@ -45,29 +49,25 @@ function detailTexture(): THREE.CanvasTexture {
     ctx.fillRect(Math.random() * size, Math.random() * size, 1 + Math.random() * 2, 1 + Math.random() * 2);
   }
 
-  // panel seams
-  ctx.strokeStyle = 'rgba(35,38,40,0.3)';
-  ctx.lineWidth = 1.2;
-  for (let i = 0; i < 7; i++) {
-    const x = (i + 0.5) * (size / 7) + (Math.random() - 0.5) * 10;
+  // panel seams: short, broken segments avoid the long UV seam lines that
+  // used to look like glitchy stripes wrapped around the fuselage
+  ctx.strokeStyle = 'rgba(35,38,40,0.18)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 26; i++) {
+    const vertical = Math.random() < 0.55;
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const len = 18 + Math.random() * 46;
     ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x + (Math.random() - 0.5) * 14, size);
-    ctx.stroke();
-  }
-  for (let i = 0; i < 9; i++) {
-    const y = (i + 0.5) * (size / 9) + (Math.random() - 0.5) * 8;
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(size, y + (Math.random() - 0.5) * 10);
+    ctx.moveTo(x, y);
+    ctx.lineTo(vertical ? x + (Math.random() - 0.5) * 2 : x + len, vertical ? y + len : y + (Math.random() - 0.5) * 2);
     ctx.stroke();
   }
 
-  // rivets along the seams
-  ctx.fillStyle = 'rgba(55,58,60,0.35)';
-  for (let i = 0; i < 7; i++) {
-    const x = (i + 0.5) * (size / 7);
-    for (let y = 8; y < size; y += 18) ctx.fillRect(x + 2, y, 1.4, 1.4);
+  // rivets scattered along the seams
+  ctx.fillStyle = 'rgba(55,58,60,0.24)';
+  for (let i = 0; i < 180; i++) {
+    ctx.fillRect(Math.random() * size, Math.random() * size, 1.2, 1.2);
   }
 
   // exhaust / oil streaks
@@ -449,9 +449,17 @@ function airframe(spec: PlaneSpec): Airframe {
 function circleDecal(radius: number, color: string): THREE.Mesh {
   const m = new THREE.Mesh(
     new THREE.CircleGeometry(radius, 20),
-    new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
+    new THREE.MeshBasicMaterial({
+      color,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
   );
   m.rotation.x = -Math.PI / 2;
+  m.renderOrder = 3;
   return m;
 }
 
@@ -498,7 +506,16 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     opacity: 0.78,
     side: THREE.DoubleSide,
   });
-  const panelMat = new THREE.MeshBasicMaterial({ color: 0x22282c, transparent: true, opacity: 0.35, side: THREE.DoubleSide });
+  const panelMat = new THREE.MeshBasicMaterial({
+    color: 0x22282c,
+    transparent: true,
+    opacity: 0.35,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
 
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D = g) => {
     const mesh = new THREE.Mesh(geo, mat);
@@ -508,6 +525,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     return mesh;
   };
   const damageSurfaces: THREE.Mesh[] = [];
+  const holePoints: Vec3[] = [];
 
   // ---------------------------------------------------------- fuselage
   const body = add(loftBody(cfg.stations), bodyMat);
@@ -569,9 +587,10 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   // Panel seams around the hull
   for (const z of [-2.2, 0.2, 2.2]) {
     const rad = bodyRadiusAt(cfg.stations, z);
-    const seam = add(new THREE.TorusGeometry(rad.rx * 1.001, 0.012, 4, 22), panelMat);
+    const seam = add(new THREE.TorusGeometry(rad.rx * 1.008, 0.012, 4, 22), panelMat);
     seam.scale.y = rad.ry / rad.rx;
     seam.position.set(0, rad.y, z);
+    seam.renderOrder = 2;
   }
 
   // ---------------------------------------------------------- wings
@@ -596,9 +615,10 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       const line = add(new THREE.BoxGeometry(0.018, 0.012, 0.75), panelMat);
       line.position.set(
         side * (x + 0.38),
-        wingTopY(x) + 0.006,
+        wingTopY(x) + 0.012,
         cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span),
       );
+      line.renderOrder = 2;
     }
   }
 
@@ -643,21 +663,32 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   antenna.position.set(0, 1.05, cfg.canopy.z + 1.3);
 
   // ---------------------------------------------------------- livery
+  const liveryMat = (color: string) =>
+    new THREE.MeshBasicMaterial({
+      color,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
   const decalY = (x: number) => wingTopY(x);
   const decalZ = (x: number) => cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span);
   if (spec.model.decal === 'stripes') {
     for (let i = 0; i < 3; i++) {
       const z = 1.35 + i * 0.36;
       const rad = bodyRadiusAt(cfg.stations, z);
-      const band = add(new THREE.CylinderGeometry(rad.rx * 1.005, rad.rx * 1.005, 0.18, 18, 1, true), new THREE.MeshBasicMaterial({ color: 0xf1f2ee, side: THREE.DoubleSide }));
+      const band = add(new THREE.CylinderGeometry(rad.rx * 1.018, rad.rx * 1.018, 0.18, 18, 1, true), liveryMat('#f1f2ee'));
       band.rotation.x = Math.PI / 2;
       band.scale.z = rad.ry / rad.rx;
       band.position.set(0, rad.y, z);
+      band.renderOrder = 3;
     }
     for (const side of [-1, 1]) {
       for (let i = 0; i < 2; i++) {
-        const band = add(new THREE.BoxGeometry(0.26, 0.02, 1.25), new THREE.MeshBasicMaterial({ color: 0xf1f2ee, side: THREE.DoubleSide }));
-        band.position.set(side * (2.2 + i * 0.34 + 0.38), decalY(2.4), decalZ(2.4) + 0.1);
+        const band = add(new THREE.BoxGeometry(0.26, 0.012, 1.25), liveryMat('#f1f2ee'));
+        band.position.set(side * (2.2 + i * 0.34 + 0.38), wingTopY(2.4) + 0.02, decalZ(2.4) + 0.1);
+        band.renderOrder = 3;
       }
     }
   } else if (spec.model.decal === 'raf' || spec.model.decal === 'hinomaru') {
@@ -668,29 +699,33 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       const x = 3.0;
       radii.forEach((r, i) => {
         const c = circleDecal(r, colors[i]);
-        c.position.set(side * (x + 0.38), decalY(x) + i * 0.004, decalZ(x) + 0.1);
+        c.position.set(side * (x + 0.38), decalY(x) + 0.02 + i * 0.006, decalZ(x) + 0.1);
+        c.renderOrder = 3;
         g.add(c);
       });
       const rad = bodyRadiusAt(cfg.stations, 0.8);
       radii.forEach((r, i) => {
         const c = circleDecal(r * 0.7, colors[i]);
         c.rotation.set(0, side * (Math.PI / 2), 0);
-        c.position.set(side * rad.rx * 1.005, 0.25, 0.8);
+        c.position.set(side * rad.rx * 1.02, 0.25, 0.8);
+        c.renderOrder = 3;
         g.add(c);
       });
     }
   } else if (spec.model.decal === 'star') {
     const geo = new THREE.ShapeGeometry(starShape(0.55, 0.22));
-    const mat = new THREE.MeshBasicMaterial({ color: 0xc33a3a, side: THREE.DoubleSide });
+    const mat = liveryMat('#c33a3a');
     for (const side of [-1, 1]) {
       const wingStar = add(geo, mat);
       wingStar.rotation.set(-Math.PI / 2, 0, 0);
-      wingStar.position.set(side * 3.38, decalY(3.0), decalZ(3.0) + 0.1);
+      wingStar.position.set(side * 3.38, decalY(3.0) + 0.02, decalZ(3.0) + 0.1);
+      wingStar.renderOrder = 3;
       const rad = bodyRadiusAt(cfg.stations, 1.4);
       const sideStar = add(geo, mat);
       sideStar.rotation.set(0, side * (Math.PI / 2), 0);
-      sideStar.position.set(side * rad.rx * 1.005, 0.2, 1.4);
+      sideStar.position.set(side * rad.rx * 1.02, 0.2, 1.4);
       sideStar.scale.setScalar(0.75);
+      sideStar.renderOrder = 3;
     }
   }
 
@@ -726,21 +761,38 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   pitot.rotation.x = Math.PI / 2;
   pitot.position.set(-(cfg.wing.span + 0.15), wingTopY(cfg.wing.span) - 0.03, cfg.wingPos.z + cfg.wing.sweep - 1.1);
 
-  // Gun barrels
-  const barrelGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.85, 6);
+  // Gun barrels: fighters here carried 1-6 muzzles, so the model and the
+  // firing salvo both follow the aircraft's real armament count.
+  const boxy = spec.gunLabel.includes('20MM');
+  const barrelGeo = new THREE.CylinderGeometry(boxy ? 0.055 : 0.038, boxy ? 0.055 : 0.038, 0.85, 6);
   barrelGeo.rotateX(Math.PI / 2);
-  const gunXs = isJet ? [1.6] : [2.25, 3.1];
-  for (const side of [-1, 1]) {
-    for (const x of gunXs) {
-      if (x > cfg.wing.span - 0.3) continue;
+  const muzzles: Vec3[] = [];
+  const gunCount = Math.max(1, Math.min(6, spec.guns ?? 1));
+  if (isJet) {
+    for (let i = 0; i < gunCount; i++) {
+      const x = (i - (gunCount - 1) / 2) * 0.5;
+      const y = 0.04;
+      const z = cfg.stations[0].z + 0.55;
       const barrel = add(barrelGeo, darkMat);
-      barrel.position.set(
-        side * (x + 0.38),
-        wingTopY(x) - 0.02,
-        cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span) - 1.1,
-      );
+      barrel.position.set(x, y, z + 0.35);
+      muzzles.push([x, y, z - 0.18]);
+    }
+  } else {
+    const perSide = Math.ceil(gunCount / 2);
+    for (const side of [-1, 1]) {
+      for (let j = 0; j < perSide; j++) {
+        if (muzzles.length >= gunCount) break;
+        const x = 1.45 + j * 0.78;
+        if (x > cfg.wing.span - 0.28) continue;
+        const y = wingTopY(x) - 0.02;
+        const z = cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span) - 1.1;
+        const barrel = add(barrelGeo, darkMat);
+        barrel.position.set(side * (x + 0.38), y, z);
+        muzzles.push([side * (x + 0.38), y, z - 0.48]);
+      }
     }
   }
+  if (!muzzles.length) muzzles.push([0, -0.2, cfg.stations[0].z]);
 
   // ---------------------------------------------------------- propulsion
   const glows: THREE.Mesh[] = [];
@@ -759,7 +811,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     bladeGeo.scale(1, cfg.prop.radius / 2.45, 1);
     for (let i = 0; i < cfg.prop.blades; i++) {
       const blade = new THREE.Mesh(bladeGeo, darkMat);
-      blade.castShadow = true;
+      blade.castShadow = false;
       blade.rotation.y = 0.28;
       blade.rotation.z = (i * Math.PI * 2) / cfg.prop.blades;
       propGroup.add(blade);
@@ -769,8 +821,11 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     propGroup.add(hub);
     const disc = new THREE.Mesh(
       new THREE.CircleGeometry(cfg.prop.radius, 24),
-      new THREE.MeshBasicMaterial({ color: 0xe8f4ff, transparent: true, opacity: 0.055, side: THREE.DoubleSide, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: 0xe8f4ff, transparent: true, opacity: 0.028, side: THREE.DoubleSide, depthWrite: false }),
     );
+    // Sit the blur disc just behind the blades so the two never share a plane.
+    disc.position.z = -0.035;
+    disc.castShadow = false;
     propGroup.add(disc);
     propGroup.position.z = cfg.prop.z;
     g.add(propGroup);
@@ -844,6 +899,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     if (faceNormalW.dot(normalW) < 0) faceNormalW.negate();
     const normal = faceNormalW.clone().applyQuaternion(groupQ.clone().invert()).normalize();
     const p = surfaceLocal.clone().addScaledVector(normal, 0.018);
+    if (holePoints.length < 36) holePoints.push([p.x, p.y, p.z]);
     const radius = size * (0.7 + Math.random() * 0.45);
     const orient = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
     const spin = Math.random() * Math.PI * 2;
@@ -903,6 +959,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       mesh.geometry?.dispose();
     }
     holes.clear();
+    holePoints.length = 0;
   };
 
   g.scale.setScalar(spec.model.scale);
@@ -915,6 +972,8 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     holes,
     wingL,
     wingR,
+    muzzles,
+    holePoints,
     addHole,
     applySystems,
     resetDamage,

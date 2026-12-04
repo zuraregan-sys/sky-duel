@@ -406,6 +406,7 @@ export class UI {
         <div class="card-era">${spec.era} <em>${spec.model.kind.toUpperCase()}</em></div>
         <h3>${spec.name}</h3>
         <p class="card-tag">${spec.tagline}</p>
+        <div class="card-guns">${spec.gunLabel}</div>
         <div class="card-stats">${statBars(spec)}</div>
         <div class="card-foot">
           <div class="card-price">${owned ? '<span class="owned-tag">OWNED</span>' : `$${fmt(spec.price)}`}</div>

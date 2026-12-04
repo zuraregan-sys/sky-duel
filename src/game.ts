@@ -554,8 +554,9 @@ export class Game {
   private lastMap = 0;
   private lastPing = 0;
   private ping = 0;
-  private snapNow = 0;
-  private snapRecv = 0;
+  private clockOffset = 0;
+  private clockInit = false;
+  private lastSnapAt = 0;
   private menuT = 0;
   private connectingTimer = 0;
 
@@ -1536,8 +1537,24 @@ export class Game {
   }
 
   private onSnapshot(m: { now: number; pl: SnapshotEntry[] }) {
-    this.snapNow = m.now;
-    this.snapRecv = performance.now();
+    // Anchor the interpolation clock to the server clock, but filter the
+    // anchor: a raw per-packet reset turns network jitter into visible
+    // teleporting (a 10 ms wobble is ~2 m at combat speed). A 600 ms filter
+    // keeps the remote timeline smooth without adding meaningful delay.
+    const recv = performance.now();
+    const raw = m.now - recv;
+    if (!this.clockInit) {
+      this.clockOffset = raw;
+      this.clockInit = true;
+    } else {
+      const gap = recv - this.lastSnapAt;
+      if (gap > 1000 || Math.abs(raw - this.clockOffset) > 700) {
+        this.clockOffset = raw;
+      } else {
+        this.clockOffset += (raw - this.clockOffset) * (1 - Math.exp(-Math.max(1, gap) / 600));
+      }
+    }
+    this.lastSnapAt = recv;
     const roster = this.ui.getRoster();
     for (const e of m.pl) {
       const [id, x, y, z, qx, qy, qz, qw, spd, hp, alive, kills, deaths] = e;
@@ -2610,8 +2627,7 @@ export class Game {
   }
 
   private updateRemotes(dt: number) {
-    const nowMs = this.snapNow + (performance.now() - this.snapRecv);
-    const renderT = nowMs - 95;
+    const renderT = performance.now() + this.clockOffset - 95;
     const qa = new THREE.Quaternion();
     const qb = new THREE.Quaternion();
     for (const r of this.remotes.values()) {

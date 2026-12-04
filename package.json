@@ -10,6 +10,7 @@
     "check": "tsc --noEmit",
     "deploy": "npm run build && wrangler deploy",
     "deploy:short": "wrangler deploy --config short/wrangler.jsonc",
+    "test:geometry": "node scripts/geometry-audit.mjs",
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {

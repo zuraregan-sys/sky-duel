@@ -191,6 +191,8 @@ $env:ARENA_URL="ws://127.0.0.1:8788/ws"; npm run smoke
 
 The 19-check smoke test verifies: two-client join, bot fill, kill XP/credits, wing-zone detection and systems tracking, cockpit instant kills, level 2 unlock, level-gated purchase, persistence across reconnect and crash deaths.
 
+`npm run test:geometry` builds all eight production aircraft through Vite and audits the generated meshes: custom-builder winding, cap orientation, degenerate triangles, mirrored geometry/normals with no negative scaling, aircraft-local rest transforms, zero/positive/negative flex symmetry, attachment follow-through and raycasting on both wings.
+
 ## Deploy
 
 ```bash

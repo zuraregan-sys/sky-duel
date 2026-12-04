@@ -3,6 +3,31 @@ import type { PlaneSpec, WingStyle } from '../../shared/planes';
 import type { HitZone, Systems } from '../../shared/damage';
 import type { Vec3 } from '../../shared/math';
 
+/**
+ * Aircraft-local flex constants. The vertex shader and the CPU attachment
+ * updates must use the same numbers so muzzles, holes and loose parts stay on
+ * the deformed skin.
+ */
+const FLEX_LATERAL = 0.009;
+const FLEX_LIFT = 0.016;
+const FLEX_DROOP = 0.0038;
+const DENT_FALLOFF = 1.35;
+
+/**
+ * Deform a point in aircraft-local space (+X right, +Y up, +Z aft).
+ * Mirrored points deform symmetrically because the lateral term uses z² and
+ * the lift/droop term uses x².
+ */
+export function deformAircraftPoint(rest: Vec3, flexX: number, flexY: number): Vec3 {
+  const along = rest[2] * rest[2];
+  const span = rest[0] * rest[0];
+  return [
+    rest[0] + flexX * along * FLEX_LATERAL,
+    rest[1] + flexY * (span * FLEX_LIFT - along * FLEX_DROOP),
+    rest[2],
+  ];
+}
+
 export interface PlaneMesh {
   group: THREE.Group;
   prop: THREE.Object3D;
@@ -119,14 +144,14 @@ function detailTexture(): THREE.CanvasTexture {
 
 /* ------------------------------------------------------------------ fuselage */
 
-interface Station {
+export interface Station {
   z: number;
   rx: number;
   ry: number;
   y?: number;
 }
 
-function loftBody(stations: Station[], segments = 28): THREE.BufferGeometry {
+export function loftBody(stations: Station[], segments = 28): THREE.BufferGeometry {
   const pos: number[] = [];
   const uv: number[] = [];
   const idx: number[] = [];
@@ -149,21 +174,26 @@ function loftBody(stations: Station[], segments = 28): THREE.BufferGeometry {
     const b = rings[i + 1];
     for (let j = 0; j < segments; j++) {
       const j2 = (j + 1) % segments;
-      idx.push(a[j], b[j], a[j2], a[j2], b[j], b[j2]);
+      // Rings run nose -> tail with vertices counter-clockwise seen from +Z.
+      // This order keeps the side faces outward-facing.
+      idx.push(a[j], a[j2], b[j], a[j2], b[j2], b[j]);
     }
   }
-  const cap = (ring: number[], z: number, y: number, v: number) => {
+  const cap = (ring: number[], z: number, y: number, v: number, front: boolean) => {
     const c = pos.length / 3;
     pos.push(0, y, z);
     uv.push(0.5, v);
     for (let j = 0; j < segments; j++) {
-      idx.push(c, ring[j], ring[(j + 1) % segments]);
+      const j2 = (j + 1) % segments;
+      // The nose cap faces -Z and the tail cap faces +Z.
+      if (front) idx.push(c, ring[j2], ring[j]);
+      else idx.push(c, ring[j], ring[j2]);
     }
   };
   const first = stations[0];
   const last = stations[stations.length - 1];
-  cap(rings[0], first.z - 0.22, first.y ?? 0, 0);
-  cap(rings[rings.length - 1], last.z + 0.18, last.y ?? 0, 1.6);
+  cap(rings[0], first.z - 0.22, first.y ?? 0, 0, true);
+  cap(rings[rings.length - 1], last.z + 0.18, last.y ?? 0, 1.6, false);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
@@ -190,7 +220,7 @@ function bodyRadiusAt(stations: Station[], z: number): { rx: number; ry: number;
 
 /* ------------------------------------------------------------------ wings */
 
-interface WingCfg {
+export interface WingCfg {
   span: number;
   root: number;
   tip: number;
@@ -206,7 +236,7 @@ function wingDihedral(style: WingStyle, x: number): number {
   return x * 0.02;
 }
 
-function wingGeometry(cfg: WingCfg): THREE.BufferGeometry {
+export function wingGeometry(cfg: WingCfg, side: 1 | -1 = 1): THREE.BufferGeometry {
   const S = 26;
   const P = 18;
   const pos: number[] = [];
@@ -239,17 +269,33 @@ function wingGeometry(cfg: WingCfg): THREE.BufferGeometry {
     const b = rings[i + 1];
     for (let j = 0; j < P; j++) {
       const j2 = (j + 1) % P;
-      idx.push(a[j], b[j], a[j2], a[j2], b[j], b[j2]);
+      // Outward-facing sides for a wing extending along +X.
+      idx.push(a[j], a[j2], b[j], a[j2], b[j2], b[j]);
     }
   }
-  const cap = (ring: number[], x: number, y: number, z: number, u: number) => {
+  const cap = (ring: number[], x: number, y: number, z: number, u: number, tip: boolean) => {
     const c = pos.length / 3;
     pos.push(x, y, z);
     uv.push(u, 0.5);
-    for (let j = 0; j < P; j++) idx.push(c, ring[j], ring[(j + 1) % P]);
+    for (let j = 0; j < P; j++) {
+      const j2 = (j + 1) % P;
+      // Root cap faces -X, tip cap faces +X.
+      if (tip) idx.push(c, ring[j], ring[j2]);
+      else idx.push(c, ring[j2], ring[j]);
+    }
   };
-  cap(rings[0], 0, wingDihedral(cfg.style, 0), 0, 0);
-  cap(rings[S], cfg.span, wingDihedral(cfg.style, cfg.span), cfg.sweep, 1.8);
+  cap(rings[0], 0, wingDihedral(cfg.style, 0), 0, 0, false);
+  cap(rings[S], cfg.span, wingDihedral(cfg.style, cfg.span), cfg.sweep, 1.8, true);
+  if (side < 0) {
+    // Mirror the finished right-hand wing: negate X and swap the triangle
+    // winding so the mirrored skin still faces outwards.
+    for (let i = 0; i < pos.length; i += 3) pos[i] = -pos[i];
+    for (let i = 0; i < idx.length; i += 3) {
+      const t = idx[i + 1];
+      idx[i + 1] = idx[i + 2];
+      idx[i + 2] = t;
+    }
+  }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
@@ -278,7 +324,7 @@ interface Airframe {
   fences?: number[];
 }
 
-function airframe(spec: PlaneSpec): Airframe {
+export function airframe(spec: PlaneSpec): Airframe {
   const id = spec.id;
   const isJet = spec.model.kind === 'jet';
   switch (id) {
@@ -685,9 +731,11 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     polygonOffsetUnits: -1,
   });
 
-  // Airframe flex. The vertex shader bows the fuselage along its length and
-  // lifts the wingtips under positive G without changing collision or the
-  // network pose. z is longitudinal, x is span in model space.
+  // Airframe flex. Every deformation is evaluated in aircraft-local space
+  // (+X right, +Y up, +Z aft), not in each mesh's private local space. The
+  // rest position of every skin vertex is baked into aAircraft, and
+  // uRestToLocal maps the deformed aircraft-space point back into the mesh
+  // frame so the shader can still output mesh-local vertices.
   const flex = { value: new THREE.Vector2(0, 0) };
   const dents = [
     { value: new THREE.Vector4(0, 0, 0, 0) },
@@ -695,29 +743,47 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     { value: new THREE.Vector4(0, 0, 0, 0) },
   ];
   let dentSlot = 0;
-  for (const mat of [bodyMat, wingMat, accentMat, darkMat, metalMat, glassMat, panelMat]) {
+
+  const SKIN_PROGRAM_KEY = 'plane-skin-v1';
+  const addRim = (mat: THREE.Material) => {
+    mat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+         float rimFresnel = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
+         totalEmissiveRadiance += vec3(0.18, 0.28, 0.42) * rimFresnel;`,
+      );
+    };
+    mat.customProgramCacheKey = () => 'plane-rim-v1';
+  };
+  for (const mat of [bodyMat, wingMat, accentMat, darkMat, metalMat, glassMat, panelMat]) addRim(mat);
+  const makeSkinMaterial = (base: THREE.Material, restToLocal: THREE.Matrix4) => {
+    const mat = base.clone();
+    const restUniform = { value: restToLocal };
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uFlex = flex;
       shader.uniforms.uDentA = dents[0];
       shader.uniforms.uDentB = dents[1];
       shader.uniforms.uDentC = dents[2];
+      shader.uniforms.uRestToLocal = restUniform;
       shader.vertexShader =
-        'uniform vec2 uFlex;\nuniform vec4 uDentA;\nuniform vec4 uDentB;\nuniform vec4 uDentC;\n' +
+        'attribute vec3 aAircraft;\nattribute vec3 aAircraftNormal;\nuniform mat4 uRestToLocal;\nuniform vec2 uFlex;\nuniform vec4 uDentA;\nuniform vec4 uDentB;\nuniform vec4 uDentC;\n' +
         shader.vertexShader.replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-           float flexAlong = position.z * position.z;
-           float flexSpan = position.x * position.x;
-           transformed.x += uFlex.x * flexAlong * 0.009;
-           // Positive load lifts the wingtips but lets the nose and tail droop,
-           // as the wing carry-through takes the lift. The old bend raised the
-           // whole airframe, so every pull looked like the fuselage was folding
-           // upwards.
-           transformed.y += uFlex.y * (flexSpan * 0.016 - flexAlong * 0.0038);
-           float dentA = 1.0 - smoothstep(0.0, 1.0, length(position - uDentA.xyz) * 1.35);
-           float dentB = 1.0 - smoothstep(0.0, 1.0, length(position - uDentB.xyz) * 1.35);
-           float dentC = 1.0 - smoothstep(0.0, 1.0, length(position - uDentC.xyz) * 1.35);
-           transformed += normal * (uDentA.w * dentA * dentA + uDentB.w * dentB * dentB + uDentC.w * dentC * dentC);`,
+           vec3 restPos = aAircraft;
+           float flexAlong = restPos.z * restPos.z;
+           float flexSpan = restPos.x * restPos.x;
+           vec3 aircraftOffset = vec3(
+             uFlex.x * flexAlong * ${FLEX_LATERAL.toFixed(5)},
+             uFlex.y * (flexSpan * ${FLEX_LIFT.toFixed(5)} - flexAlong * ${FLEX_DROOP.toFixed(5)}),
+             0.0
+           );
+           float dentA = 1.0 - smoothstep(0.0, 1.0, length(restPos - uDentA.xyz) * ${DENT_FALLOFF.toFixed(5)});
+           float dentB = 1.0 - smoothstep(0.0, 1.0, length(restPos - uDentB.xyz) * ${DENT_FALLOFF.toFixed(5)});
+           float dentC = 1.0 - smoothstep(0.0, 1.0, length(restPos - uDentC.xyz) * ${DENT_FALLOFF.toFixed(5)});
+           aircraftOffset += aAircraftNormal * (uDentA.w * dentA * dentA + uDentB.w * dentB * dentB + uDentC.w * dentC * dentC);
+           transformed = (uRestToLocal * vec4(restPos + aircraftOffset, 1.0)).xyz;`,
         );
       // Cheap Fresnel rim: separates dark airframes from sky, terrain and storms.
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -727,8 +793,10 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
          totalEmissiveRadiance += vec3(0.18, 0.28, 0.42) * rimFresnel;`,
       );
     };
-    mat.customProgramCacheKey = () => 'plane-flex-v4';
-  }
+    mat.customProgramCacheKey = () => SKIN_PROGRAM_KEY;
+    return mat;
+  };
+
 
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D = g) => {
     const mesh = new THREE.Mesh(geo, mat);
@@ -737,22 +805,30 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     parent.add(mesh);
     return mesh;
   };
+  /** Meshes that are part of the airframe skin and deform in the vertex shader. */
+  const skinEntries: Array<{ mesh: THREE.Mesh; base: THREE.Material }> = [];
+  const addSkin = (geo: THREE.BufferGeometry, mat: THREE.Material) => {
+    const mesh = add(geo, mat);
+    skinEntries.push({ mesh, base: mat });
+    return mesh;
+  };
   const damageSurfaces: THREE.Mesh[] = [];
   const holePoints: Vec3[] = [];
+  const holePointBase: Vec3[] = [];
   const detachables: Array<{ mesh: THREE.Mesh; zone: HitZone }> = [];
 
   // ---------------------------------------------------------- fuselage
-  const body = add(loftBody(cfg.stations), bodyMat);
+  const body = addSkin(loftBody(cfg.stations), bodyMat);
   damageSurfaces.push(body);
   if (cfg.cowl) {
-    const cowl = add(
+    const cowl = addSkin(
       new THREE.CylinderGeometry(cfg.cowl.r * 0.96, cfg.cowl.r, cfg.cowl.len, 20),
       bodyMat,
     );
     cowl.rotation.x = Math.PI / 2;
     cowl.position.z = cfg.cowl.z;
     damageSurfaces.push(cowl);
-    const lip = add(new THREE.TorusGeometry(cfg.cowl.r * 0.92, 0.055, 6, 20), accentMat);
+    const lip = addSkin(new THREE.TorusGeometry(cfg.cowl.r * 0.92, 0.055, 6, 20), accentMat);
     lip.position.z = cfg.cowl.z - cfg.cowl.len / 2;
     if (cfg.cowl.radial) {
       const face = add(new THREE.CircleGeometry(cfg.cowl.r * 0.78, 20), darkMat);
@@ -790,7 +866,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   }
 
   if (cfg.scoop) {
-    const scoop = add(new THREE.SphereGeometry(0.42, 12, 8), bodyMat);
+    const scoop = addSkin(new THREE.SphereGeometry(0.42, 12, 8), bodyMat);
     scoop.scale.set(0.72, 0.7, 2.6);
     scoop.position.set(0, -0.66, 0.55);
     damageSurfaces.push(scoop);
@@ -809,17 +885,15 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   }
 
   // ---------------------------------------------------------- wings
-  const wingGeo = wingGeometry(cfg.wing);
-  const wingL = add(wingGeo, wingMat);
-  wingL.position.set(-0.38, cfg.wingPos.y, cfg.wingPos.z);
-  wingL.scale.x = -1;
-  const wingR = add(wingGeo, wingMat);
+  const wingR = addSkin(wingGeometry(cfg.wing, 1), wingMat);
   wingR.position.set(0.38, cfg.wingPos.y, cfg.wingPos.z);
+  const wingL = addSkin(wingGeometry(cfg.wing, -1), wingMat);
+  wingL.position.set(-0.38, cfg.wingPos.y, cfg.wingPos.z);
   damageSurfaces.push(wingL, wingR);
 
   // Smooth wing-root fairings hide the body/wing intersection seam.
   for (const side of [-1, 1]) {
-    const fairing = add(new THREE.SphereGeometry(1, 18, 12), bodyMat);
+    const fairing = addSkin(new THREE.SphereGeometry(1, 18, 12), bodyMat);
     fairing.scale.set(0.72, 0.34, 1.85);
     fairing.position.set(side * 0.62, cfg.wingPos.y + 0.015, cfg.wingPos.z - 0.1);
     damageSurfaces.push(fairing);
@@ -829,7 +903,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   if (cfg.radiators) {
     for (const side of [-1, 1]) {
       const x = side * 1.62;
-      const housing = add(new THREE.BoxGeometry(0.44, 0.17, 1.25), wingMat);
+      const housing = addSkin(new THREE.BoxGeometry(0.44, 0.17, 1.25), wingMat);
       housing.position.set(x, cfg.wingPos.y - 0.19, cfg.wingPos.z + 0.25);
       const mouth = add(new THREE.BoxGeometry(0.36, 0.12, 0.08), darkMat);
       mouth.position.set(x, cfg.wingPos.y - 0.19, cfg.wingPos.z - 0.37);
@@ -855,7 +929,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   for (const side of [-1, 1]) {
     for (const x of [2.4, 4.0]) {
       if (x > cfg.wing.span - 0.45) continue;
-      const surface = add(new THREE.BoxGeometry(0.72, 0.035, 0.32), wingMat);
+      const surface = addSkin(new THREE.BoxGeometry(0.72, 0.035, 0.32), wingMat);
       surface.position.set(
         side * (x + 0.38),
         wingTopY(x) + 0.018,
@@ -880,13 +954,19 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   }
 
   // ---------------------------------------------------------- tail
-  const tailGeo = wingGeometry({ span: cfg.tail.span, root: cfg.tail.root, tip: cfg.tail.tip, sweep: cfg.tail.sweep, thickness: 0.13, style: 'straight' });
-  for (const side of [-1, 1]) {
-    const stab = add(tailGeo, wingMat);
+  const tailCfg: WingCfg = {
+    span: cfg.tail.span,
+    root: cfg.tail.root,
+    tip: cfg.tail.tip,
+    sweep: cfg.tail.sweep,
+    thickness: 0.13,
+    style: 'straight',
+  };
+  for (const side of [-1, 1] as const) {
+    const stab = addSkin(wingGeometry(tailCfg, side), wingMat);
     stab.position.set(side * 0.18, cfg.tail.y, cfg.tail.z);
-    stab.scale.x = side;
     damageSurfaces.push(stab);
-    const tip = add(new THREE.BoxGeometry(0.55, 0.035, 0.3), wingMat);
+    const tip = addSkin(new THREE.BoxGeometry(0.55, 0.035, 0.3), wingMat);
     tip.position.set(
       side * (cfg.tail.span * 0.9 + 0.18),
       cfg.tail.y + 0.01,
@@ -900,12 +980,12 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   const fins: THREE.Mesh[] = [];
   const finXs = cfg.fin.twin ? [-0.82, 0.82] : [0];
   for (const x of finXs) {
-    const fin = add(finGeo, wingMat);
+    const fin = addSkin(finGeo, wingMat);
     fin.position.set(x, cfg.fin.y, cfg.fin.z);
     fin.rotation.z = cfg.fin.twin ? x * (cfg.fin.cant ?? 0.16) : 0;
     fins.push(fin);
     damageSurfaces.push(fin);
-    const tip = add(new THREE.BoxGeometry(0.36, 0.28, 0.06), accentMat);
+    const tip = addSkin(new THREE.BoxGeometry(0.36, 0.28, 0.06), accentMat);
     tip.position.set(x, cfg.fin.y + cfg.fin.height * 0.82, cfg.fin.z + cfg.fin.sweep * 0.75);
     detachables.push({ mesh: tip, zone: 'tail' });
   }
@@ -1090,6 +1170,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     }
   }
   if (!muzzles.length) muzzles.push([0, -0.2, cfg.stations[0].z]);
+  const muzzleBase = muzzles.map((p) => [...p] as Vec3);
 
   // ---------------------------------------------------------- propulsion
   const glows: THREE.Mesh[] = [];
@@ -1210,6 +1291,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     [0, 0.24, engineZ + 0.95],
     [0.6, 0.18, 1.0],
   ];
+  const fireBase = firePoints.map((p) => [...p] as Vec3);
   const fire = new THREE.Group();
   fire.name = 'fire';
   fire.visible = false;
@@ -1321,7 +1403,10 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     if (holes.children.length >= 150) return;
     const meta = { zone, side: surfaceLocal.x < 0 ? 'L' : 'R' };
     const p = surfaceLocal.clone().addScaledVector(normal, scattered ? 0.014 : 0.018);
-    if (holePoints.length < 36) holePoints.push([p.x, p.y, p.z]);
+    if (holePoints.length < 36) {
+      holePoints.push([p.x, p.y, p.z]);
+      holePointBase.push([p.x, p.y, p.z]);
+    }
     const radius = size * (0.85 + Math.random() * 0.5);
     const orient = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
     const spin = Math.random() * Math.PI * 2;
@@ -1619,26 +1704,64 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     }
   };
 
-  // Attached parts follow the same bend as the hull at their local z
-  // station. This keeps nozzles, fins and the propeller aligned with the
-  // flexing fuselage instead of floating beside it.
+  // ---------------------------------------------------------- skin deformation setup
+  // Bake every skin vertex's rest position in aircraft space. Each mesh gets a
+  // private material clone (sharing the flex/dent uniforms) because the
+  // aircraft-to-mesh inverse is per mesh; geometries are cloned so shared wing,
+  // tail and fin builders can carry their own rest attributes.
+  g.updateMatrixWorld(true);
+  const skins = new Set<THREE.Mesh>();
+  {
+    const v = new THREE.Vector3();
+    for (const { mesh, base } of skinEntries) {
+      mesh.updateMatrixWorld(true);
+      mesh.geometry = mesh.geometry.clone();
+      const geo = mesh.geometry;
+      if (!geo.getAttribute('normal')) geo.computeVertexNormals();
+      const pos = geo.getAttribute('position');
+      const nor = geo.getAttribute('normal');
+      const rest = new Float32Array(pos.count * 3);
+      const restN = new Float32Array(pos.count * 3);
+      const normalMatrix = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        rest[i * 3] = v.x;
+        rest[i * 3 + 1] = v.y;
+        rest[i * 3 + 2] = v.z;
+        v.fromBufferAttribute(nor, i).applyMatrix3(normalMatrix).normalize();
+        restN[i * 3] = v.x;
+        restN[i * 3 + 1] = v.y;
+        restN[i * 3 + 2] = v.z;
+      }
+      geo.setAttribute('aAircraft', new THREE.BufferAttribute(rest, 3));
+      geo.setAttribute('aAircraftNormal', new THREE.BufferAttribute(restN, 3));
+      const restToLocal = mesh.matrixWorld.clone().invert();
+      mesh.userData.restToLocal = restToLocal;
+      mesh.userData.skin = true;
+      mesh.material = makeSkinMaterial(base, restToLocal);
+      skins.add(mesh);
+    }
+  }
+
+  // Attached rigid parts follow the same bend. Skin meshes already deform in
+  // the vertex shader, so they are deliberately excluded here: moving them as
+  // well would apply the bend twice.
   const flexParts: Array<{ obj: THREE.Object3D; x: number; y: number; z: number }> = [];
   for (const obj of g.children) {
     if (obj === fire) {
       for (const child of obj.children) {
         flexParts.push({ obj: child, x: child.position.x, y: child.position.y, z: child.position.z });
       }
-    } else {
+    } else if (!skins.has(obj as THREE.Mesh)) {
       flexParts.push({ obj, x: obj.position.x, y: obj.position.y, z: obj.position.z });
     }
   }
   const applyFlex = () => {
-    const fx = flex.value.x * 0.009;
-    const fy = flex.value.y * 0.016;
-    const fz = flex.value.y * 0.0038;
+    const fx = flex.value.x;
+    const fy = flex.value.y;
     for (const part of flexParts) {
-      part.obj.position.x = part.x + fx * part.z * part.z;
-      part.obj.position.y = part.y + fy * part.x * part.x - fz * part.z * part.z;
+      const p = deformAircraftPoint([part.x, part.y, part.z], fx, fy);
+      part.obj.position.set(p[0], p[1], p[2]);
     }
     for (const hole of holes.children) {
       const base = hole.userData.flexBase as THREE.Vector3 | undefined;
@@ -1646,8 +1769,29 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
         hole.userData.flexBase = hole.position.clone();
         continue;
       }
-      hole.position.x = base.x + fx * base.z * base.z;
-      hole.position.y = base.y + fy * base.x * base.x - fz * base.z * base.z;
+      const p = deformAircraftPoint([base.x, base.y, base.z], fx, fy);
+      hole.position.set(p[0], p[1], p[2]);
+    }
+    for (let i = 0; i < muzzleBase.length; i++) {
+      const p = deformAircraftPoint(muzzleBase[i], fx, fy);
+      const m = muzzles[i];
+      m[0] = p[0];
+      m[1] = p[1];
+      m[2] = p[2];
+    }
+    for (let i = 0; i < fireBase.length; i++) {
+      const p = deformAircraftPoint(fireBase[i], fx, fy);
+      const f = firePoints[i];
+      f[0] = p[0];
+      f[1] = p[1];
+      f[2] = p[2];
+    }
+    for (let i = 0; i < holePointBase.length; i++) {
+      const p = deformAircraftPoint(holePointBase[i], fx, fy);
+      const h = holePoints[i];
+      h[0] = p[0];
+      h[1] = p[1];
+      h[2] = p[2];
     }
   };
 
@@ -1663,6 +1807,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     }
     holes.clear();
     holePoints.length = 0;
+    holePointBase.length = 0;
     fire.visible = false;
     flex.value.set(0, 0);
     applyFlex();

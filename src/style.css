@@ -492,6 +492,132 @@ kbd {
   pointer-events: none;
 }
 
+.stage-inspect {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 2;
+  pointer-events: auto;
+}
+
+.inspect-back {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+  z-index: 3;
+  pointer-events: auto;
+}
+
+.inspect-hint {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  z-index: 2;
+  padding: 7px 10px;
+  border: 1px solid rgba(94, 224, 255, 0.18);
+  background: rgba(4, 12, 18, 0.58);
+  color: rgba(190, 225, 242, 0.62);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  pointer-events: none;
+}
+
+#hangar.inspecting {
+  overflow: hidden;
+  background: #040b10;
+}
+
+#hangar.inspecting .hangar-head {
+  display: none;
+}
+
+#hangar.inspecting .hangar-body {
+  display: block;
+}
+
+#hangar.inspecting .hangar-stage {
+  position: fixed;
+  inset: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  z-index: 60;
+  animation: inspect-stage-in 0.42s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+#hangar.inspecting .plane-grid {
+  display: none;
+}
+
+#hangar.inspecting .stage-labels {
+  left: clamp(20px, 4vw, 56px);
+  right: auto;
+  bottom: clamp(24px, 4vh, 46px);
+  max-width: min(520px, 78vw);
+}
+
+#hangar.inspecting .stage-labels b {
+  font-size: clamp(28px, 3.4vw, 48px);
+}
+
+#hangar.inspecting .stage-labels p {
+  max-width: 40ch;
+  font-size: 14px;
+}
+
+#hangar.inspecting .stage-hint,
+#hangar.inspecting .stage-inspect {
+  display: none;
+}
+
+#hangar.inspecting .inspect-back {
+  display: inline-flex;
+}
+
+#hangar.inspecting .inspect-hint {
+  display: block;
+}
+
+#hangar.inspecting .hangar-stage canvas {
+  cursor: grab;
+  touch-action: none;
+}
+
+#hangar.inspecting .hangar-stage canvas:active {
+  cursor: grabbing;
+}
+
+@keyframes inspect-stage-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (max-width: 900px) {
+  #hangar.inspecting .stage-labels {
+    bottom: 22px;
+    max-width: calc(100vw - 40px);
+  }
+
+  .inspect-back {
+    top: 12px;
+    right: 12px;
+  }
+
+  .inspect-hint {
+    right: 12px;
+    bottom: 12px;
+  }
+}
+
+
 @media (max-width: 900px) {
   .hangar-body {
     grid-template-columns: 1fr;
@@ -676,9 +802,28 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
   margin-top: 4px;
   border-top: 1px solid rgba(255, 255, 255, 0.07);
   padding-top: 10px;
+}
+
+.card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.inspect-btn {
+  border-color: rgba(94, 224, 255, 0.26);
+  color: rgba(210, 240, 255, 0.78);
+}
+
+.inspect-btn:hover {
+  border-color: rgba(94, 224, 255, 0.55);
+  color: #f4fcff;
 }
 
 .card-price {

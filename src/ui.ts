@@ -86,6 +86,8 @@ export class UI {
   private roster: RosterEntry[] = [];
   private hangarReturn: ScreenName = 'menu';
   private preview: HangarPreview;
+  private inspecting = false;
+  private inspectTimer: number | undefined;
   private hudPlaneId = '';
 
   onPlay: () => void = () => {};
@@ -135,6 +137,18 @@ export class UI {
     this.el['share-btn'].addEventListener('click', () => void this.shareGame());
     this.el['hangar-close'].addEventListener('click', () => this.onCloseHangar());
     this.el['hangar-launch'].addEventListener('click', () => this.onLaunch());
+    this.el['inspect-open'].addEventListener('click', () => this.openInspect());
+    this.el['inspect-back'].addEventListener('click', () => this.closeInspect());
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key !== 'Escape' || !this.inspecting) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.closeInspect();
+      },
+      true,
+    );
     this.el['redeploy'].addEventListener('click', () => this.onRedeploy());
     this.el['death-hangar'].addEventListener('click', () => this.showHangar(this.profile));
     this.el['mute-btn'].addEventListener('click', () => this.onToggleMute());
@@ -159,8 +173,13 @@ export class UI {
       const card = target.closest<HTMLElement>('[data-plane-id]');
       if (card) this.inspectPlane(card.dataset.planeId!, false);
       const btn = target.closest<HTMLElement>('[data-action]');
-      if (!btn || btn.dataset.disabled === '1') return;
+      if (!btn) return;
       const plane = btn.dataset.plane!;
+      if (btn.dataset.action === 'inspect') {
+        this.openInspect(plane);
+        return;
+      }
+      if (btn.dataset.disabled === '1') return;
       if (btn.dataset.action === 'buy') this.onBuy(plane);
       else if (btn.dataset.action === 'select') this.onSelect(plane);
     });
@@ -261,7 +280,7 @@ export class UI {
   </div>
 </div>
 
-<div class="screen hangar hidden" id="hangar">
+<div class="screen hangar hidden" id="hangar" data-el="hangar">
   <div class="hangar-head">
     <div class="hangar-title">
       <h2 data-i18n="hangar.title">HANGAR</h2>
@@ -288,6 +307,9 @@ export class UI {
         <p data-el="stage-tag">Bare-metal legend.</p>
       </div>
       <div class="stage-hint" data-i18n="hangar.hint">HOVER AN AIRCRAFT TO INSPECT · CLICK TO SPIN FASTER</div>
+      <button class="btn ghost small stage-inspect" data-el="inspect-open" id="inspect-open" data-i18n="hangar.inspect">INSPECT</button>
+      <button class="btn ghost small inspect-back hidden" data-el="inspect-back" id="inspect-back" data-i18n="hangar.inspectBack">BACK TO HANGAR</button>
+      <div class="inspect-hint hidden" data-el="inspect-hint" id="inspect-hint" data-i18n="hangar.inspectHint">DRAG TO ROTATE · SCROLL TO ZOOM</div>
     </div>
     <div class="plane-grid" data-el="plane-grid" id="plane-grid"></div>
   </div>
@@ -489,6 +511,7 @@ export class UI {
   }
 
   showMenu() {
+    if (this.inspecting) this.closeInspect(true);
     this.hidePause();
     document.getElementById('hangar')?.classList.add('hidden');
     this.screen = 'menu';
@@ -496,6 +519,7 @@ export class UI {
   }
 
   showHud() {
+    if (this.inspecting) this.closeInspect(true);
     this.hidePause();
     this.screen = 'playing';
     document.getElementById('hangar')?.classList.add('hidden');
@@ -562,6 +586,7 @@ export class UI {
   }
 
   showHangar(profile: Profile | null) {
+    if (this.inspecting) this.closeInspect(true);
     this.hidePause();
     if (profile) this.profile = profile;
     if (this.screen !== 'hangar') this.hangarReturn = this.screen;
@@ -576,10 +601,45 @@ export class UI {
 
   closeHangar() {
     if (this.screen !== 'hangar') return;
+    this.closeInspect(true);
     if (this.profile) this.renderProfile(this.profile);
     this.screen = this.hangarReturn;
     this.applyScreen();
     window.dispatchEvent(new CustomEvent('skyduel:hangar', { detail: false }));
+  }
+
+  private openInspect(plane?: string) {
+    const id = plane || this.preview.current || this.profile?.plane || 'mustang';
+    if (this.inspectTimer) {
+      window.clearTimeout(this.inspectTimer);
+      this.inspectTimer = undefined;
+    }
+    this.inspecting = true;
+    this.inspectPlane(id, false);
+    this.el['hangar'].classList.add('inspecting');
+    this.el['inspect-back'].classList.remove('hidden');
+    this.el['inspect-hint'].classList.remove('hidden');
+    this.preview.setInspect(true);
+    this.el['inspect-back'].focus();
+  }
+
+  private closeInspect(immediate = false) {
+    if (!this.inspecting) return;
+    this.inspecting = false;
+    this.preview.setInspect(false);
+    this.el['inspect-back'].classList.add('hidden');
+    this.el['inspect-hint'].classList.add('hidden');
+    if (this.inspectTimer) window.clearTimeout(this.inspectTimer);
+    const finish = () => {
+      this.el['hangar'].classList.remove('inspecting');
+      this.inspectTimer = undefined;
+    };
+    if (immediate) finish();
+    else this.inspectTimer = window.setTimeout(finish, 650);
+  }
+
+  get isInspecting() {
+    return this.inspecting;
   }
 
   private renderHangar() {
@@ -634,7 +694,10 @@ export class UI {
         <div class="card-stats">${statBars(spec)}</div>
         <div class="card-foot">
           <div class="card-price">${owned ? `<span class="owned-tag">${t('hangar.owned')}</span>` : `$${fmt(spec.price)}`}</div>
-          <button class="btn ${disabled ? 'disabled' : selected ? 'active' : 'ghost'} small" data-plane="${spec.id}" data-action="${action}" data-disabled="${disabled ? 1 : 0}">${label}</button>
+          <div class="card-actions">
+            <button class="btn ghost small inspect-btn" data-plane="${spec.id}" data-action="inspect">${t('hangar.inspect')}</button>
+            <button class="btn ${disabled ? 'disabled' : selected ? 'active' : 'ghost'} small" data-plane="${spec.id}" data-action="${action}" data-disabled="${disabled ? 1 : 0}">${label}</button>
+          </div>
         </div>
       </article>`;
     }).join('');

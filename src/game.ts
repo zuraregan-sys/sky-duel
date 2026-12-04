@@ -6,6 +6,7 @@ import { Net } from './net';
 import { Sound } from './audio';
 import { Reticle, type ReticleTarget } from './reticle';
 import { PLANES, planeOf, type PlaneSpec } from '../shared/planes';
+import { terrainHeightAt } from '../shared/terrain';
 import type { Profile, RosterEntry, ServerMsg, SnapshotEntry } from '../shared/protocol';
 import {
   add,
@@ -103,6 +104,12 @@ interface Ripple {
   maxLife: number;
   from: number;
   to: number;
+}
+
+interface PendingBlast {
+  at: number;
+  pos: Vec3;
+  power: number;
 }
 
 interface Particle {
@@ -231,6 +238,7 @@ export class Game {
   private particles: Particle[] = [];
   private wrecks: Wreck[] = [];
   private ripples: Ripple[] = [];
+  private pendingBlasts: PendingBlast[] = [];
   private bulletGeo = new THREE.BoxGeometry(0.26, 0.26, 9);
   private bulletGlowGeo = new THREE.BoxGeometry(0.72, 0.72, 19);
   private tracerOwn = new THREE.MeshBasicMaterial({ color: 0x9ff4ff, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.95 });
@@ -771,16 +779,35 @@ export class Game {
     this.respawnAtMs = performance.now() + RESPAWN_MS;
     this.lastRespawnReq = 0;
     if (this.ownMesh) this.ownMesh.group.visible = false;
-    this.ui.showDeath(killerName, planeOf(this.myPlane).name, detail);
+    const title =
+      reason === 'crash'
+        ? 'SPLASHED'
+        : reason === 'terrain'
+          ? 'CRASHED'
+          : reason === 'wing'
+            ? 'WING SHEARED'
+            : 'SHOT DOWN';
+    this.ui.showDeath(killerName, planeOf(this.myPlane).name, detail, title);
     this.ui.setCrosshairMsg(null);
     this.ui.setStall(0);
     this.sound.setStall(false);
     this.ui.updateRespawn(RESPAWN_MS / 1000);
     if (reason === 'crash') {
-      this.lastCrashBurstAt = performance.now();
-      this.splash(this.deathPos, 1.5);
-      this.sound.splash(1, 0, 0);
-      this.spawnWreck(this.deathPos, this.visualQ, this.myPlane, this.vel);
+      const now = performance.now();
+      if (now - this.lastCrashBurstAt > 350) {
+        this.lastCrashBurstAt = now;
+        this.splash(this.deathPos, 1.5);
+        this.sound.splash(1, 0, 0);
+        this.spawnWreck(this.deathPos, this.visualQ, this.myPlane, this.vel);
+      }
+    } else if (reason === 'terrain') {
+      const now = performance.now();
+      if (now - this.lastCrashBurstAt > 350) {
+        this.lastCrashBurstAt = now;
+        this.explode(this.deathPos, 1.1);
+        this.sound.explosion(1, 0, 0);
+        this.spawnWreck(this.deathPos, this.visualQ, this.myPlane, this.vel);
+      }
     }
     this.shake = 1.8;
   }
@@ -986,7 +1013,8 @@ export class Game {
         youKilled ? 'you' : youDied ? 'death' : 'normal',
       );
     } else {
-      this.ui.killfeed(`${feedName(m.victimName, m.victim === this.myId)} <span class="kf-icon">⌁</span> <span class="kf-sys">SPLASHED</span>`, m.victim === this.myId ? 'death' : 'normal');
+      const how = m.reason === 'terrain' ? 'CRASHED' : 'SPLASHED';
+      this.ui.killfeed(`${feedName(m.victimName, m.victim === this.myId)} <span class="kf-icon">⌁</span> <span class="kf-sys">${how}</span>`, m.victim === this.myId ? 'death' : 'normal');
     }
     const victim = this.remotes.get(m.victim);
     const own = m.victim === this.myId;
@@ -998,23 +1026,26 @@ export class Game {
     const wreckVel: Vec3 = own ? this.vel : [0, 0, 0];
     const burstNow = performance.now();
     const d = Math.hypot(m.pos[0] - this.pos[0], m.pos[1] - this.pos[1], m.pos[2] - this.pos[2]);
-    if (m.reason === 'crash') {
-      // A water impact is a splash, not a fireball.
-      if (!(own && burstNow - this.lastCrashBurstAt < 1500)) {
+    const localBurstHandled = own && burstNow - this.lastCrashBurstAt < 1500;
+    if (!localBurstHandled) {
+      if (m.reason === 'crash') {
+        // A water impact is a splash, not a fireball.
         this.splash(m.pos, own ? 1.5 : 1.2);
         this.spawnWreck(m.pos, vq, m.victimPlane, wreckVel, 0.55);
         if (d < 1300) {
           const { pan, dist: blastDist } = this.soundPos(m.pos);
           this.sound.splash(1, pan, blastDist);
         }
+      } else {
+        this.explode(m.pos, 1);
+        this.spawnWreck(m.pos, vq, m.victimPlane, wreckVel);
+        if (d < 1300) {
+          const { pan, dist: blastDist } = this.soundPos(m.pos);
+          this.sound.explosion(1, pan, blastDist);
+        }
+        if (!own && d < 700) this.shake = Math.max(this.shake, 0.9 * (1 - d / 700));
       }
-    } else {
-      this.explode(m.pos, 1);
-      this.spawnWreck(m.pos, vq, m.victimPlane, wreckVel);
-      if (d < 1300) {
-        const { pan, dist: blastDist } = this.soundPos(m.pos);
-        this.sound.explosion(1, pan, blastDist);
-      }
+      if (own) this.lastCrashBurstAt = burstNow;
     }
 
     if (victim) {
@@ -1035,9 +1066,13 @@ export class Game {
           ? 'COCKPIT HIT'
           : m.reason === 'crash'
             ? 'IMPACT WITH THE SEA'
-            : m.zone && m.zone !== 'fuselage'
-              ? `${systemsLabel(m.zone).toUpperCase()} DAMAGE`
-              : 'AIRFRAME DESTROYED';
+            : m.reason === 'terrain'
+              ? 'TERRAIN IMPACT'
+              : m.reason === 'wing'
+                ? 'WING SHEARED OFF'
+                : m.zone && m.zone !== 'fuselage'
+                  ? `${systemsLabel(m.zone).toUpperCase()} DAMAGE`
+                  : 'AIRFRAME DESTROYED';
       this.die(m.killerName || 'THE SEA', m.reason, detail);
     }
   }
@@ -1197,6 +1232,13 @@ export class Game {
     this.pos = add(this.pos, scale(this.vel, dt));
     this.pos[1] -= stall * stall * 14 * dt;
 
+    const ground = terrainHeightAt(this.pos[0], this.pos[2]);
+    if (ground > 0.5 && this.pos[1] < ground + 2) {
+      this.pos[1] = ground + 2;
+      this.crashTerrain(ground);
+      return;
+    }
+
     // Stall horn; the camera applies a smooth buffet, not per-frame noise.
     this.sound.setStall(stall > 0.32);
 
@@ -1243,6 +1285,16 @@ export class Game {
     this.speed = 0;
     this.pos[1] = 3;
     this.die('THE SEA', 'crash', 'IMPACT WITH THE SEA');
+  }
+
+  private crashTerrain(ground: number) {
+    const now = performance.now();
+    if (now - this.crashAt < 500) return;
+    this.crashAt = now;
+    this.net.send({ t: 'crash', terrain: true });
+    this.speed = 0;
+    this.pos[1] = ground + 1;
+    this.die('TERRAIN', 'terrain', 'TERRAIN IMPACT');
   }
 
   private tryFire(now: number, spec: PlaneSpec) {
@@ -1573,23 +1625,70 @@ export class Game {
 
   // ------------------------------------------------------------------ effects
 
-  private explode(pos: Vec3, power: number) {
+  private explode(pos: Vec3, power: number, secondary = false) {
     const p = new THREE.Vector3(pos[0], pos[1], pos[2]);
     this.blastLight.position.copy(p);
-    this.blastLight.intensity = 7 + power * 6;
-    for (let i = 0; i < 22; i++) {
-      const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.35, Math.random() - 0.5).normalize();
-      const vel = dir.multiplyScalar((10 + Math.random() * 48) * power);
-      const life = 0.55 + Math.random() * 0.95;
-      this.addParticle(p.clone(), vel, life, 4 + Math.random() * 5, 20 + Math.random() * 24, this.fireTex, true);
+    this.blastLight.intensity = 10 + power * 8;
+    // White-hot core.
+    for (let i = 0; i < 5; i++) {
+      this.addParticle(
+        p.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3)),
+        new THREE.Vector3(0, 2, 0),
+        0.18 + Math.random() * 0.12,
+        7 + Math.random() * 5,
+        24 + Math.random() * 12,
+        this.fireTex,
+        true,
+        0xffb347,
+      );
     }
-    for (let i = 0; i < 9; i++) {
-      const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.5, Math.random() - 0.5).normalize();
-      const vel = dir.multiplyScalar(4 + Math.random() * 16);
-      this.addParticle(p.clone(), vel, 1.3 + Math.random() * 1.3, 6 + Math.random() * 5, 28 + Math.random() * 24, this.smokeTex, false);
+    for (let i = 0; i < 28; i++) {
+      const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.35, Math.random() - 0.5).normalize();
+      const vel = dir.multiplyScalar((10 + Math.random() * 52) * power);
+      const life = 0.55 + Math.random() * 1.0;
+      this.addParticle(p.clone(), vel, life, 4 + Math.random() * 5, 20 + Math.random() * 24, this.fireTex, true, 0xff9a32);
+    }
+    for (let i = 0; i < 12; i++) {
+      const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.55, Math.random() - 0.5).normalize();
+      const vel = dir.multiplyScalar(5 + Math.random() * 18);
+      this.addParticle(p.clone(), vel, 1.4 + Math.random() * 1.4, 6 + Math.random() * 5, 30 + Math.random() * 26, this.smokeTex, false, 0x2a2c2d, 0.55);
+    }
+    // Fast sparks / molten fragments.
+    for (let i = 0; i < 16; i++) {
+      const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.2, Math.random() - 0.5).normalize();
+      this.addParticle(
+        p.clone(),
+        dir.multiplyScalar(45 + Math.random() * 70),
+        0.25 + Math.random() * 0.35,
+        0.4 + Math.random() * 0.5,
+        1.4 + Math.random() * 1.6,
+        this.fireTex,
+        true,
+        0xffd27a,
+      );
     }
     // Expanding pressure ring, oriented to the camera by the sprite system.
     this.addParticle(p.clone(), new THREE.Vector3(0, 0, 0), 0.42, 6, 68 * Math.max(0.7, power), this.ringTex, true, 0xffd8a8);
+    if (!secondary && power >= 0.7) {
+      const now = performance.now();
+      for (let i = 0; i < 2; i++) {
+        this.pendingBlasts.push({
+          at: now + 140 + i * 180 + Math.random() * 120,
+          pos: [pos[0] + (Math.random() - 0.5) * 12, pos[1] + (Math.random() - 0.5) * 6, pos[2] + (Math.random() - 0.5) * 12],
+          power: 0.45 + Math.random() * 0.25,
+        });
+      }
+    }
+  }
+
+  private updatePendingBlasts(now: number) {
+    for (let i = this.pendingBlasts.length - 1; i >= 0; i--) {
+      if (now >= this.pendingBlasts[i].at) {
+        const b = this.pendingBlasts[i];
+        this.pendingBlasts.splice(i, 1);
+        this.explode(b.pos, b.power, true);
+      }
+    }
   }
 
   private splash(pos: Vec3, power = 1) {
@@ -1726,7 +1825,7 @@ export class Game {
         maxLife: 4.8,
       });
     }
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 8; i++) {
       this.addParticle(
         new THREE.Vector3(pos[0] + (Math.random() - 0.5) * 6, pos[1] + (Math.random() - 0.5) * 3, pos[2] + (Math.random() - 0.5) * 6),
         new THREE.Vector3((Math.random() - 0.5) * 4, 2 + Math.random() * 3, (Math.random() - 0.5) * 4),
@@ -1740,7 +1839,7 @@ export class Game {
       );
     }
     if (power > 0.7) {
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 6; i++) {
         this.addParticle(
           new THREE.Vector3(pos[0] + (Math.random() - 0.5) * 4, pos[1] + (Math.random() - 0.5) * 2, pos[2] + (Math.random() - 0.5) * 4),
           new THREE.Vector3((Math.random() - 0.5) * 3, 1 + Math.random() * 3, (Math.random() - 0.5) * 3),
@@ -2014,7 +2113,7 @@ export class Game {
   }
 
   private updateParticles(dt: number) {
-    this.blastLight.intensity *= Math.exp(-dt * 13);
+    this.blastLight.intensity *= Math.exp(-dt * 7);
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
@@ -2101,6 +2200,7 @@ export class Game {
     this.updateBullets(dt);
     this.updateParticles(dt);
     this.updateWrecks(dt);
+    this.updatePendingBlasts(now);
     this.updateRipples(dt);
     this.updateHoleSmoke(now);
     this.updateCriticalFire(now);

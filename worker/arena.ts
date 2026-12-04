@@ -1,4 +1,5 @@
 import { PLANES, planeOf } from '../shared/planes';
+import { terrainHeightAt } from '../shared/terrain';
 import {
   MONEY_PER_ASSIST,
   MONEY_PER_KILL,
@@ -287,7 +288,7 @@ export class Arena {
         this.onHit(ws, m);
         break;
       case 'crash':
-        this.onCrash(ws);
+        this.onCrash(ws, m);
         break;
       case 'respawn':
         this.onRespawn(ws);
@@ -395,6 +396,11 @@ export class Arena {
     const d = Math.hypot(x, y, z);
     const k = d > WORLD_RADIUS ? WORLD_RADIUS / d : 1;
     p.pos = [x * k, clamp(y, -10, 2600), z * k];
+    const ground = terrainHeightAt(p.pos[0], p.pos[2]);
+    if (ground > 0.5 && p.pos[1] < ground + 1) {
+      this.kill(p, null, 'terrain', now);
+      return;
+    }
     const q = m.q;
     if (Array.isArray(q) && q.length === 4) {
       const qq: Quat = [Number(q[0]), Number(q[1]), Number(q[2]), Number(q[3])];
@@ -447,10 +453,10 @@ export class Arena {
     this.damage(target, base, p, now, zone, point);
   }
 
-  private onCrash(ws: WebSocket) {
+  private onCrash(ws: WebSocket, m?: any) {
     const p = this.playerOf(ws);
     if (!p || !p.alive) return;
-    this.kill(p, null, 'crash', Date.now());
+    this.kill(p, null, m?.terrain ? 'terrain' : 'crash', Date.now());
   }
 
   private onRespawn(ws: WebSocket) {
@@ -554,7 +560,12 @@ export class Arena {
     }
     const impact: Vec3 = point ? [...point] : [...target.pos];
     this.broadcast({ t: 'dmg', id: target.id, hp: Math.max(0, Math.round(target.hp)), by: by ? by.id : null, zone, p: impact });
-    if (target.hp <= 0) this.kill(target, by, zone === 'pilot' ? 'pilot' : 'shot', now, zone);
+    if (target.hp <= 0) {
+      this.kill(target, by, zone === 'pilot' ? 'pilot' : 'shot', now, zone);
+    } else if (zone === 'wing' && Math.max(target.systems.wingL, target.systems.wingR) >= 3) {
+      // A missing wing is not a handling penalty: the airframe is done.
+      this.kill(target, by, 'wing', now, zone);
+    }
     void spec;
   }
 
@@ -830,6 +841,15 @@ export class Arena {
     }
     if (now < bs.breakUntil) desired = bs.breakDir;
 
+    // Terrain look-ahead: climb over land instead of flying through it.
+    const ahead = add(p.pos, scale(desired, 420));
+    const groundAhead = terrainHeightAt(ahead[0], ahead[2]);
+    const groundHere = terrainHeightAt(p.pos[0], p.pos[2]);
+    if (groundAhead > p.pos[1] - 90 || groundHere > p.pos[1] - 90) {
+      desired = norm([desired[0] * 0.55, 0.95, desired[2] * 0.55]);
+      bs.breakUntil = 0;
+    }
+
     // Slow, readable turn rate so a player can outfly them.
     const turn = spec.turn * 0.42 * dt;
     const newDir = rotateDirTowards(bs.dir, desired, turn);
@@ -864,7 +884,12 @@ export class Arena {
     this.lastTick = now;
     for (const p of this.players.values()) {
       if (!p.bot) {
-        if (p.alive && p.pos[1] < 4) this.kill(p, null, 'crash', now);
+        if (!p.alive) continue;
+        if (p.pos[1] < 4) {
+          this.kill(p, null, 'crash', now);
+        } else if (terrainHeightAt(p.pos[0], p.pos[2]) > p.pos[1]) {
+          this.kill(p, null, 'terrain', now);
+        }
         continue;
       }
       if (!p.alive) {
@@ -872,6 +897,9 @@ export class Arena {
         continue;
       }
       this.tickBot(p, now, dt);
+      if (p.alive && p.pos[1] < terrainHeightAt(p.pos[0], p.pos[2])) {
+        this.kill(p, null, 'terrain', now);
+      }
     }
 
     const pl: SnapshotEntry[] = [];

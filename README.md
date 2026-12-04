@@ -36,7 +36,7 @@ Impacts are classified in the target's local frame, validated server-side:
 | Zone | Effect |
 | --- | --- |
 | **Cockpit** | instant pilot kill |
-| **Wing** | stability loss, roll drift, reduced turn rate, wing smoke |
+| **Wing** | loss of lift, roll drift, reduced turn rate, wing smoke; the third wing hit shears the wing off and destroys the aircraft |
 | **Engine** | thrust/power loss, black smoke and fire |
 | **Tail** | reduced pitch/turn authority |
 | **Fuselage** | hull damage |
@@ -89,7 +89,9 @@ The hangar shows a live 3D inspection stage: each card carries a rendered thumbn
 
 ## World and effects
 
-Sky, volumetric-style billboard clouds, islands and the animated sea are procedural and run in a single pass each. Water uses domain-warped multi-octave noise (no visible tiling), fresnel sky reflection and sun glitter; clouds are instanced soft billboards with distance haze. The sun casts tightened PCF shadows on the aircraft, and low flying adds a contact shadow on the sea, plus explosion flash lighting, pressure rings and layered smoke/fire.
+Sky, volumetric-style billboard clouds, islands and the animated sea are procedural and run in a single pass each. Water uses domain-warped multi-octave noise (no visible tiling), fresnel sky reflection and sun glitter; clouds are instanced soft billboards with distance haze. The sun casts tightened PCF shadows on the aircraft, and low flying adds a contact shadow on the sea.
+
+The land layout is shared between renderer and server: islands have solid collision, and a large snow-capped mountain massif in the north-west provides terrain to fly around or hide behind. Ramming land destroys the aircraft; bots steer to climb over terrain. Explosions use a hot core flash, pressure ring, sparks, secondary blasts and tumbling airframe chunks.
 
 ## Controls
 

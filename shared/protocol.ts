@@ -53,7 +53,7 @@ export type ClientMsg =
   | { t: 'shot'; p: Vec3; d: Vec3; n?: number }
   | { t: 'hit'; target: string; dmg: number; local: Vec3 }
   | { t: 'missile'; target: string }
-  | { t: 'crash' }
+  | { t: 'crash'; terrain?: boolean }
   | { t: 'respawn' }
   | { t: 'hangar' }
   | { t: 'reset' }

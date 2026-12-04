@@ -269,7 +269,7 @@ export class UI {
 <div class="screen overlay death hidden" id="death">
   <div class="death-card">
     <div class="death-kicker">SIGNAL LOST</div>
-    <h2>SHOT DOWN</h2>
+    <h2 data-el="death-title">SHOT DOWN</h2>
     <p class="death-by">BY <b data-el="death-by">UNKNOWN</b></p>
     <div class="death-detail" data-el="death-detail">AIRFRAME DESTROYED</div>
     <div class="death-respawn">REDEPLOY IN <b data-el="death-count">4</b></div>
@@ -643,9 +643,10 @@ export class UI {
     document.getElementById('connecting')?.classList.add('hidden');
   }
 
-  showDeath(killer: string, plane: string, detail = 'AIRFRAME DESTROYED') {
+  showDeath(killer: string, plane: string, detail = 'AIRFRAME DESTROYED', title = 'SHOT DOWN') {
     this.screen = 'dead';
     this.hangarReturn = 'dead';
+    this.el['death-title'].textContent = title;
     this.el['death-by'].textContent = killer ? killer.toUpperCase() : 'THE SEA';
     this.el['death-detail'].textContent = detail;
     this.applyScreen();

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LANDMARKS } from '../../shared/terrain';
 
 function makeSky(): THREE.Mesh {
   const geo = new THREE.SphereGeometry(11000, 32, 20);
@@ -208,9 +209,9 @@ export class World {
     this.sun.target = this.sunTarget;
 
     this.waterTex = makeWaterNoise();
-    const deep = new THREE.Color('#062a40');
-    const crest = new THREE.Color('#1f6f86');
-    const skyReflect = new THREE.Color('#5d9fd0');
+    const deep = new THREE.Color('#0a3147');
+    const crest = new THREE.Color('#286e84');
+    const skyReflect = new THREE.Color('#6d9fc4');
     this.waterMat = new THREE.ShaderMaterial({
       uniforms: {
         uNoise: { value: this.waterTex },
@@ -265,7 +266,7 @@ export class World {
           float a = texture2D(uNoise, uv1).r;
           float b = texture2D(uNoise, uv2).r;
           float c = texture2D(uNoise, uv3).r;
-          return a * 0.52 + b * 0.33 + c * 0.15;
+          return a * 0.46 + b * 0.34 + c * 0.20;
         }
 
         void main() {
@@ -276,21 +277,21 @@ export class World {
           float hZ = waterHeight(p + vec2(0.0, e));
           float dist = distance(cameraPosition, vWorld);
           // Wave detail fades out before it aliases into a sparkling mess.
-          float detail = 1.0 - smoothstep(260.0, 2600.0, dist);
-          vec3 N = normalize(vec3((hC - hX) * 6.0 * detail, 1.0, (hC - hZ) * 6.0 * detail));
+          float detail = 1.0 - smoothstep(200.0, 2200.0, dist);
+          vec3 N = normalize(vec3((hC - hX) * 3.2 * detail, 1.0, (hC - hZ) * 3.2 * detail));
 
           vec3 V = normalize(cameraPosition - vWorld);
           float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
-          fres = mix(0.025, 0.62, fres);
+          fres = mix(0.02, 0.48, fres);
 
           vec3 R = reflect(-V, N);
           vec3 reflected = mix(uHorizon, uSky, pow(clamp(R.y, 0.0, 1.0), 0.8));
-          vec3 col = mix(uDeep, uCrest, smoothstep(0.32, 0.78, hC));
+          vec3 col = mix(uDeep, uCrest, smoothstep(0.32, 0.82, hC));
           col = mix(col, reflected, fres);
 
-          float spec = pow(max(dot(R, uSunDir), 0.0), 420.0);
-          col += uSunColor * spec * 0.6;
-          float foam = smoothstep(0.86, 0.97, hC) * 0.1;
+          float spec = pow(max(dot(R, uSunDir), 0.0), 240.0);
+          col += uSunColor * spec * 0.28;
+          float foam = smoothstep(0.88, 0.97, hC) * 0.05;
           col = mix(col, vec3(0.8, 0.89, 0.94), foam);
 
           float fog = smoothstep(uFogNear, uFogFar, dist);
@@ -325,40 +326,65 @@ export class World {
   private buildIslands() {
     const greens = new THREE.MeshStandardMaterial({ color: 0x6f9159, roughness: 0.9, flatShading: true, emissive: 0x1c2a16, emissiveIntensity: 0.65 });
     const sand = new THREE.MeshStandardMaterial({ color: 0xe2d0a4, roughness: 0.95, flatShading: true, emissive: 0x2c2519, emissiveIntensity: 0.7 });
-    const rock = new THREE.MeshStandardMaterial({ color: 0x8a8f88, roughness: 0.9, flatShading: true, emissive: 0x1d2020, emissiveIntensity: 0.6 });
-    const spots: Array<[number, number, number, number]> = [
-      [0.4, 1150, 120, 300],
-      [1.5, 1850, 210, 420],
-      [2.7, 900, 70, 200],
-      [3.6, 2400, 160, 380],
-      [4.5, 1400, 95, 250],
-      [5.4, 2900, 240, 460],
-      [0.9, 3600, 300, 540],
-    ];
-    for (const [angle, radius, height, base] of spots) {
+    const rock = new THREE.MeshStandardMaterial({ color: 0x7d827c, roughness: 0.92, flatShading: true, emissive: 0x1d2020, emissiveIntensity: 0.55 });
+    const snow = new THREE.MeshStandardMaterial({ color: 0xe8eef2, roughness: 0.8, flatShading: true, emissive: 0x30383d, emissiveIntensity: 0.45 });
+    for (const land of LANDMARKS) {
       const group = new THREE.Group();
-      const shore = new THREE.Mesh(new THREE.ConeGeometry(base, height * 0.34, 9), sand);
-      shore.position.y = height * 0.13;
-      shore.rotation.y = angle;
-      shore.receiveShadow = true;
-      group.add(shore);
-      const hill = new THREE.Mesh(new THREE.ConeGeometry(base * 0.78, height, 9), greens);
-      hill.position.y = height * 0.42;
-      hill.rotation.y = angle * 1.7;
-      hill.castShadow = true;
-      hill.receiveShadow = true;
-      group.add(hill);
-      for (let i = 0; i < 4; i++) {
-        const r = new THREE.Mesh(new THREE.DodecahedronGeometry(base * (0.05 + Math.random() * 0.08), 0), rock);
-        const a = Math.random() * Math.PI * 2;
-        const d = base * (0.45 + Math.random() * 0.5);
-        r.position.set(Math.cos(a) * d, height * 0.12, Math.sin(a) * d);
-        r.scale.y = 0.6 + Math.random();
-        r.castShadow = true;
-        r.receiveShadow = true;
-        group.add(r);
+      const base = land.radius;
+      const height = land.height;
+      if (land.kind === 'island') {
+        const shore = new THREE.Mesh(new THREE.ConeGeometry(base, height * 0.34, 9), sand);
+        shore.position.y = height * 0.13;
+        shore.rotation.y = land.x * 0.001;
+        shore.receiveShadow = true;
+        group.add(shore);
+        const hill = new THREE.Mesh(new THREE.ConeGeometry(base * 0.78, height, 9), greens);
+        hill.position.y = height * 0.42;
+        hill.rotation.y = land.z * 0.001;
+        hill.castShadow = true;
+        hill.receiveShadow = true;
+        group.add(hill);
+        for (let i = 0; i < 4; i++) {
+          const r = new THREE.Mesh(new THREE.DodecahedronGeometry(base * (0.05 + Math.random() * 0.08), 0), rock);
+          const a = Math.random() * Math.PI * 2;
+          const d = base * (0.45 + Math.random() * 0.5);
+          r.position.set(Math.cos(a) * d, height * 0.12, Math.sin(a) * d);
+          r.scale.y = 0.6 + Math.random();
+          r.castShadow = true;
+          r.receiveShadow = true;
+          group.add(r);
+        }
+      } else {
+        // Layered mountain: rocky core, green lower skirt, snow cap.
+        const core = new THREE.Mesh(new THREE.ConeGeometry(base, height, 14), rock);
+        core.position.y = height / 2;
+        core.rotation.y = land.x * 0.002;
+        core.castShadow = true;
+        core.receiveShadow = true;
+        group.add(core);
+        const skirt = new THREE.Mesh(new THREE.ConeGeometry(base * 1.02, height * 0.3, 14), greens);
+        skirt.position.y = height * 0.15;
+        skirt.rotation.y = land.z * 0.002;
+        skirt.castShadow = true;
+        skirt.receiveShadow = true;
+        group.add(skirt);
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(base * 0.34, height * 0.3, 12), snow);
+        cap.position.y = height * 0.85;
+        cap.rotation.y = land.x * 0.003;
+        cap.castShadow = true;
+        group.add(cap);
+        for (let i = 0; i < 7; i++) {
+          const r = new THREE.Mesh(new THREE.DodecahedronGeometry(base * (0.08 + Math.random() * 0.16), 0), rock);
+          const a = Math.random() * Math.PI * 2;
+          const d = base * (0.5 + Math.random() * 0.42);
+          r.position.set(Math.cos(a) * d, height * (0.08 + Math.random() * 0.12), Math.sin(a) * d);
+          r.scale.y = 0.7 + Math.random() * 1.2;
+          r.castShadow = true;
+          r.receiveShadow = true;
+          group.add(r);
+        }
       }
-      group.position.set(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
+      group.position.set(land.x, 0, land.z);
       this.scene.add(group);
     }
   }

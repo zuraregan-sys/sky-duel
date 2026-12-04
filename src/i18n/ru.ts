@@ -176,6 +176,8 @@ export const ru: Dict = {
   'toast.rainSub': 'Видимость падает.',
   'toast.cockpitHit': 'ПОПАДАНИЕ В КАБИНУ',
   'toast.cockpitHitSub': 'Мгновенное сбитие — +300 XP  +$220',
+  'toast.engineOut': 'ДВИГАТЕЛЬ УНИЧТОЖЕН',
+  'toast.engineOutSub': 'ТЯГИ НЕТ - ПЛАНИРУЙТЕ ДО УДАРА',
   'toast.levelUp': 'УРОВЕНЬ {level}',
   'toast.levelUpSub': 'Повышение. В ангаре могли появиться новые самолёты.',
   'toast.unlocked': 'САМОЛЁТ ОТКРЫТ',

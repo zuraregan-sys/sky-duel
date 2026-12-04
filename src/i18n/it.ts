@@ -176,6 +176,8 @@ export const it: Dict = {
   'toast.rainSub': 'La visibilità cala.',
   'toast.cockpitHit': 'COLPO IN CABINA',
   'toast.cockpitHitSub': 'Abbattimento istantaneo — +300 XP  +220 $',
+  'toast.engineOut': 'MOTORE DISTRUTTO',
+  'toast.engineOutSub': 'NESSUNA SPINTA - VELA FINO AL SUOLO',
   'toast.levelUp': 'LIVELLO {level}',
   'toast.levelUpSub': 'Promozione. Nuovi velivoli potrebbero essere disponibili nell’hangar.',
   'toast.unlocked': 'VELIVOLO SBLOCCATO',

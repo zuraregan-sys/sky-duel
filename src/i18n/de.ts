@@ -176,6 +176,8 @@ export const de: Dict = {
   'toast.rainSub': 'Die Sicht wird schlechter.',
   'toast.cockpitHit': 'COCKPIT-TREFFER',
   'toast.cockpitHitSub': 'Sofortiger Abschuss — +300 XP  +220 $',
+  'toast.engineOut': 'TRIEBWERK ZERSTÖRT',
+  'toast.engineOutSub': 'KEIN SCHUB - GLEITE BIS ZUM AUFPRALL',
   'toast.levelUp': 'STUFE {level}',
   'toast.levelUpSub': 'Beförderung. Neue Flugzeuge könnten im Hangar verfügbar sein.',
   'toast.unlocked': 'FLUGZEUG FREIGESCHALTET',

@@ -176,6 +176,8 @@ export const ja: Dict = {
   'toast.rainSub': '視界が悪化しています。',
   'toast.cockpitHit': 'コックピット被弾',
   'toast.cockpitHitSub': '即撃墜 — +300 XP  +$220',
+  'toast.engineOut': 'エンジン破壊',
+  'toast.engineOutSub': '推力なし - 衝突まで滑空',
   'toast.levelUp': 'レベル{level}',
   'toast.levelUpSub': '昇進。ハンガーに新しい機体が登場したかもしれません。',
   'toast.unlocked': '機体を解禁',

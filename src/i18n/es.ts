@@ -176,6 +176,8 @@ export const es: Dict = {
   'toast.rainSub': 'La visibilidad está bajando.',
   'toast.cockpitHit': 'IMPACTO EN CABINA',
   'toast.cockpitHitSub': 'Derribo instantáneo — +300 XP  +$220',
+  'toast.engineOut': 'MOTOR DESTRUIDO',
+  'toast.engineOutSub': 'SIN EMPUJE - PLANEA HASTA EL IMPACTO',
   'toast.levelUp': 'NIVEL {level}',
   'toast.levelUpSub': 'Has subido de rango. Puede que haya nuevas aeronaves en el hangar.',
   'toast.unlocked': 'AERONAVE DESBLOQUEADA',

@@ -176,6 +176,8 @@ export const fr: Dict = {
   'toast.rainSub': 'La visibilité baisse.',
   'toast.cockpitHit': 'TOUCHE AU POSTE',
   'toast.cockpitHitSub': 'Victoire instantanée — +300 XP  +220 $',
+  'toast.engineOut': 'MOTEUR DÉTRUIT',
+  'toast.engineOutSub': 'PLUS DE POUSSÉE - PLANEZ JUSQU AU CHOC',
   'toast.levelUp': 'NIVEAU {level}',
   'toast.levelUpSub': 'Promotion. De nouveaux appareils sont peut-être disponibles au hangar.',
   'toast.unlocked': 'APPAREIL DÉBLOQUÉ',

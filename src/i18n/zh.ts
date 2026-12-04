@@ -176,6 +176,8 @@ export const zh: Dict = {
   'toast.rainSub': '能见度正在下降。',
   'toast.cockpitHit': '座舱中弹',
   'toast.cockpitHitSub': '瞬间击落 — +300 XP  +$220',
+  'toast.engineOut': '发动机被毁',
+  'toast.engineOutSub': '无推力 - 滑翔至撞击',
   'toast.levelUp': '等级 {level}',
   'toast.levelUpSub': '晋升。机库中可能出现新战机。',
   'toast.unlocked': '战机已解锁',

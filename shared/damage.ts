@@ -67,6 +67,9 @@ export function controlFactor(sys: Systems): number {
 }
 
 export function engineFactor(sys: Systems): number {
+  // A fully destroyed engine provides no thrust at all: the aircraft becomes a
+  // glider until it hits the sea or terrain.
+  if (sys.engine >= MAX_SYSTEM_DAMAGE) return 0;
   return Math.max(0, 1 - sys.engine * 0.28);
 }
 

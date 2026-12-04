@@ -189,6 +189,8 @@ export const en = {
   'toast.rainSub': 'Visibility is dropping.',
   'toast.cockpitHit': 'COCKPIT HIT',
   'toast.cockpitHitSub': 'Instant kill — +300 XP  +$220',
+  'toast.engineOut': 'ENGINE DESTROYED',
+  'toast.engineOutSub': 'NO THRUST - GLIDE UNTIL IMPACT',
   'toast.levelUp': 'LEVEL {level}',
   'toast.levelUpSub': 'Rank up. New aircraft may be available in the hangar.',
   'toast.unlocked': 'AIRCRAFT UNLOCKED',

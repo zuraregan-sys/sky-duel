@@ -1041,6 +1041,9 @@ export class Game {
           this.systems = m.sys;
           this.ui.setSystems(m.sys);
           this.ownMesh?.applySystems(m.sys);
+          if (m.sys.engine >= 3 && prev.engine < 3) {
+            this.ui.toast(t('toast.engineOut'), t('toast.engineOutSub'), 'bad');
+          }
           this.onSystemsChanged(prev, m.sys, this.pos, this.visualQ, this.myPlane);
           const worst = worstSystem(m.sys);
           if (worst >= 2 && performance.now() - this.lastAlarmAt > 1500) {
@@ -2146,6 +2149,7 @@ export class Game {
     const engineP = engineFactor(this.systems);
     const control = controlFactor(this.systems);
     const stability = stabilityFactor(this.systems);
+    const deadStick = this.systems.engine >= 3;
 
     // Afterburner: a finite fuel reserve that drains under boost and recharges
     // in cruise. It locks out when drained until it has recovered a little.
@@ -2256,13 +2260,13 @@ export class Game {
     );
 
     const thrust = spec.accel * engineP * (0.05 + 0.95 * this.throttle) * (1 + this.boostAmount * 1.05);
-    const drag = spec.accel * 0.8 * ratio * ratio + 4.2;
+    const drag = spec.accel * (deadStick ? 0.18 : 0.8) * ratio * ratio + 4.2;
     // Gravity component plus an extra penalty for steep climbs so a vertical
     // climb bleeds energy down to the stall instead of hanging on thrust.
     const climb = Math.max(0, fwd[1]);
     const gravity = -9.81 * fwd[1] * 1.9 - climb * climb * 9.81 * 3.8;
     this.speed += (thrust - drag + gravity - induced) * dt;
-    if (this.systems.engine >= 3) this.throttleTarget = Math.max(0.06, this.throttleTarget - dt * 0.5);
+    if (this.systems.engine >= 3) this.throttleTarget = 0;
     this.speed = clamp(this.speed, 4, spec.speed * (1.35 + this.boostAmount * 0.42));
 
     // Heavy: velocity lags the nose, so turns arc through the air.
@@ -3978,7 +3982,7 @@ export class Game {
       this.updateHud(now);
       this.drawMinimap(now);
       const myKind = planeOf(this.myPlane).model.kind;
-      this.sound.updateEngine(this.throttle, this.speed, planeOf(this.myPlane).speed, this.alive, myKind, this.boostAmount);
+      this.sound.updateEngine(this.throttle, this.speed, planeOf(this.myPlane).speed, this.alive && this.systems.engine < 3, myKind, this.boostAmount);
       if (now - this.lastPing > 2000) {
         this.lastPing = now;
         this.net.send({ t: 'ping', ts: now });

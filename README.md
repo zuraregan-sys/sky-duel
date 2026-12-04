@@ -15,7 +15,8 @@ The plane has weight and energy, not just a camera:
 - **Stall** — below the wing's stall speed lift collapses: control authority drops hard, the nose wanders down, the airframe sinks, the screen buffets, a stall horn sounds and the **STALL** warning flashes. A short stall-hold keeps the recovery readable.
 - **Turn rate** — full stick at low speed gives the tightest radius (roughly `V/ω`); high speed stiffens the controls. Throttle has spool-up lag, velocity lags the nose, and a 3/4 chase camera keeps the horizon readable while the aircraft's pitch, yaw and barrel rolls stay visible. **A/D** rolls the airframe and adds a sideways slip for breaking out of a firing line. **Holding SHIFT** lights the afterburner: a draining reserve adds thrust and raises the speed cap, with a wider FOV, harder vibration, brighter exhaust and a dedicated HUD gauge; it recharges in cruise and locks out briefly when drained.
 - **G loading** — turning at speed pulls G; high-G turns bleed energy faster and shake the camera. The HUD shows live G.
-- **Damage consequences** — a damaged airframe changes how it flies, not just its HP.
+- **Damage consequences** - a damaged airframe changes how it flies, not just its HP.
+- **Engine kill / dead stick:** a third engine hit destroys the powerplant. The propeller vanishes or the jet flames and engine audio cut out, thrust drops to zero and the afterburner locks out. The aircraft glides on momentum with reduced drag until it hits the sea or terrain, and that crash is credited as a kill to the pilot who destroyed the engine. Bots suffer the same and nose down into the ground. An `ENGINE DESTROYED` toast warns the pilot that there is no thrust left.
 
 ## Gun reticle and lead prediction
 

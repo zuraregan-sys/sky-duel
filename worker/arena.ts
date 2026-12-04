@@ -153,6 +153,8 @@ interface Player {
   lastHit: Map<string, number>;
   dmgBy: Map<string, number>;
   systems: Systems;
+  /** Pilot who destroyed the engine, credited when the glide ends in a crash. */
+  disabledBy: string;
   missilesLeft: number;
   lockTarget: string;
   lockSince: number;
@@ -483,6 +485,7 @@ export class Arena {
       lastHit: new Map(),
       dmgBy: new Map(),
       systems: emptySystems(),
+      disabledBy: '',
       missilesLeft: 0,
       lockTarget: '',
       lockSince: 0,
@@ -828,7 +831,13 @@ export class Arena {
   private onCrash(ws: WebSocket, m?: any) {
     const p = this.playerOf(ws);
     if (!p || !p.alive) return;
-    this.kill(p, null, m?.terrain ? 'terrain' : 'crash', Date.now());
+    this.kill(p, this.engineKiller(p), m?.terrain ? 'terrain' : 'crash', Date.now());
+  }
+
+  /** Who disabled this aircraft's engine, if anyone. */
+  private engineKiller(p: Player): Player | null {
+    if (!p.disabledBy) return null;
+    return this.players.get(p.disabledBy) ?? null;
   }
 
   private onRespawn(ws: WebSocket) {
@@ -972,7 +981,12 @@ export class Arena {
     }
     if (zone !== 'fuselage' && zone !== 'pilot') {
       const local = point ? qRotate(qConj(target.q), sub(point, target.pos)) : ([0, 0, 0] as Vec3);
+      const beforeEngine = target.systems.engine;
       const next = addZoneDamage(target.systems, zone, local[0]);
+      if (next.engine >= 3 && beforeEngine < 3 && by && by.id !== target.id) {
+        // Remember who took the engine out: the eventual crash is their kill.
+        target.disabledBy = by.id;
+      }
       target.systems = next;
       this.broadcast({ t: 'sys', id: target.id, sys: next });
     }
@@ -1062,6 +1076,7 @@ export class Arena {
     p.invulnUntil = p.bot ? 0 : now + 2200;
     p.fireCd = 0;
     p.systems = emptySystems();
+    p.disabledBy = '';
     p.lastHit.clear();
     p.dmgBy.clear();
     p.missilesLeft = spec.missiles;
@@ -1146,6 +1161,7 @@ export class Arena {
       lastHit: new Map(),
       dmgBy: new Map(),
       systems: emptySystems(),
+      disabledBy: '',
       missilesLeft: spec.missiles,
       lockTarget: '',
       lockSince: 0,
@@ -1226,6 +1242,7 @@ export class Arena {
   private tickBot(p: Player, now: number, dt: number) {
     const spec = planeOf(p.plane);
     const bs = p.botState!;
+    const deadStick = p.systems.engine >= 3;
     const target = this.pickBotTarget(p, now);
 
     // Occasionally extend straight and level. This gives a pursuing pilot a
@@ -1288,10 +1305,12 @@ export class Arena {
     const ahead = add(p.pos, scale(desired, 420));
     const groundAhead = terrainHeightAt(ahead[0], ahead[2]);
     const groundHere = terrainHeightAt(p.pos[0], p.pos[2]);
-    if (groundAhead > p.pos[1] - 90 || groundHere > p.pos[1] - 90) {
+    if (!deadStick && (groundAhead > p.pos[1] - 90 || groundHere > p.pos[1] - 90)) {
       desired = norm([desired[0] * 0.55, 0.95, desired[2] * 0.55]);
       bs.breakUntil = 0;
     }
+    // Engine out: the bot is a glider. Nose down and let it run out of sky.
+    if (deadStick) desired = norm([desired[0], Math.min(desired[1], -0.16), desired[2]]);
 
     // Slow, readable turn rate so a player can outfly them.
     const turn = spec.turn * 0.42 * dt;
@@ -1301,10 +1320,12 @@ export class Arena {
     bs.bank += (bankTarget - bs.bank) * Math.min(1, dt * 4);
     bs.dir = newDir;
     p.q = qLookDir(newDir, bs.bank);
-    const targetSpeed = spec.speed * (now < bs.breakUntil ? 0.98 : now < bs.extendUntil ? 0.96 : bs.speedBias);
-    p.speed += (targetSpeed - p.speed) * Math.min(1, dt * 1.1);
+    const targetSpeed = deadStick
+      ? 55
+      : spec.speed * (now < bs.breakUntil ? 0.98 : now < bs.extendUntil ? 0.96 : bs.speedBias);
+    p.speed += (targetSpeed - p.speed) * Math.min(1, dt * (deadStick ? 0.35 : 1.1));
     p.pos = add(p.pos, scale(newDir, p.speed * dt));
-    if (p.pos[1] < 80) {
+    if (p.pos[1] < 80 && !deadStick) {
       p.pos[1] = 80;
       bs.dir = norm([bs.dir[0], 0.28, bs.dir[2]]);
     }
@@ -1427,9 +1448,9 @@ export class Arena {
       if (!p.bot) {
         if (!p.alive) continue;
         if (p.pos[1] < 4) {
-          this.kill(p, null, 'crash', now);
+          this.kill(p, this.engineKiller(p), 'crash', now);
         } else if (terrainHeightAt(p.pos[0], p.pos[2]) > p.pos[1]) {
-          this.kill(p, null, 'terrain', now);
+          this.kill(p, this.engineKiller(p), 'terrain', now);
         } else if (planeOf(p.plane).missiles > 0 && p.missilesLeft > 0 && now - p.lastLockSent > 100) {
           p.lastLockSent = now;
           this.sendLock(p);
@@ -1441,8 +1462,10 @@ export class Arena {
         continue;
       }
       this.tickBot(p, now, dt);
-      if (p.alive && p.pos[1] < terrainHeightAt(p.pos[0], p.pos[2])) {
-        this.kill(p, null, 'terrain', now);
+      if (p.alive && p.pos[1] < 4) {
+        this.kill(p, this.engineKiller(p), 'crash', now);
+      } else if (p.alive && p.pos[1] < terrainHeightAt(p.pos[0], p.pos[2])) {
+        this.kill(p, this.engineKiller(p), 'terrain', now);
       }
     }
     this.tickMissiles(now, dt);

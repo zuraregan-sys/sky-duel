@@ -260,6 +260,7 @@ export class UI {
 
 <div class="screen overlay scorebox hidden" id="score">
   <h2>SCOREBOARD</h2>
+  <p class="score-summary" data-el="score-summary"></p>
   <div class="score-table" data-el="score-rows"></div>
 </div>
 
@@ -597,9 +598,12 @@ export class UI {
     box.classList.toggle('hidden', !show);
     if (!show) return;
     const rows = [...roster].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+    const humans = rows.filter((r) => !r.bot).length;
+    const bots = rows.length - humans;
+    this.el['score-summary'].textContent = `${humans} PLAYER${humans === 1 ? '' : 'S'} · ${bots} BOT${bots === 1 ? '' : 'S'}`;
     this.el['score-rows'].innerHTML = `<div class="score-row head"><span>#</span><span>PILOT</span><span>LVL</span><span>KILLS</span><span>DEATHS</span></div>${rows
       .map(
-        (r, i) => `<div class="score-row ${r.id === myId ? 'me' : ''}"><span>${i + 1}</span><span>${esc(r.name)}${r.bot ? ' <em>BOT</em>' : ''}</span><span>${r.level}</span><span>${r.kills}</span><span>${r.deaths}</span></div>`,
+        (r, i) => `<div class="score-row ${r.id === myId ? 'me' : ''}"><span>${i + 1}</span><span>${esc(r.name)} <em class="${r.bot ? 'bot-tag' : 'player-tag'}">${r.bot ? 'BOT' : 'PLAYER'}</em></span><span>${r.level}</span><span>${r.kills}</span><span>${r.deaths}</span></div>`,
       )
       .join('')}`;
   }

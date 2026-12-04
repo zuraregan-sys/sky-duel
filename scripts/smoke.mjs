@@ -94,7 +94,14 @@ async function main() {
   await sleep(500);
   const snaps = A.msgs.filter((m) => m.t === 's');
   check('server broadcasts snapshots', snaps.length >= 2, `${snaps.length} snapshots`);
-  check('snapshot contains bot entities', snaps.at(-1).pl.some((p) => p[0].startsWith('bot-')));
+  const lastPl = snaps.at(-1).pl;
+  const botCount = lastPl.filter((p) => p[0].startsWith('bot-')).length;
+  const humanCount = lastPl.length - botCount;
+  check(
+    'bots fill empty slots only',
+    botCount === Math.max(0, 3 - humanCount),
+    `${botCount} bots / ${humanCount} players`,
+  );
 
   at('line up');
   place(B, [0, 500, -180]);

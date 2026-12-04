@@ -75,7 +75,7 @@ Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owne
 ## Combat
 
 - WebSocket free-for-all on a Cloudflare Durable Object, 12 pilot slots, server-side hit validation and cockpit/pilot checks.
-- Three AI aces fill the arena. They fly slower than a player, make aim errors, miss often, break defensively when you get on their six, and sometimes dogfight each other.
+- Three AI aces fill an empty arena; every human who joins removes one bot, so a match with three or more players is all-human. Bots are marked `BOT` on the scoreboard, humans `PLAYER`.
 - Kill feed, scoreboard (`TAB`), assists, hit markers, tactical minimap, damage vignette and respawn flow.
 - **Armament counts matter visually:** each airframe fires the correct salvo size (Mustang and Corsair 6 x .50 cal, Spitfire 2 x 20 mm + 4 x .303, Zero 4 guns, MiG-15 3 cannon, Phantom/Raptor single Vulcan) at its own rate. Muzzle flashes, tracers and their glow/trail ribbons spawn from each barrel without multiplying damage.
 - **Voxel-style break-up:** a destroyed airframe hides the model and scatters chunky, tumbling airframe fragments with fire and smoke instead of a single clean explosion.

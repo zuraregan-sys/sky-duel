@@ -650,7 +650,9 @@ export class Arena {
 
   private balanceBots() {
     const humans = [...this.players.values()].filter((p) => !p.bot).length;
-    const desired = clamp(4 - humans, 0, 3);
+    // Bots are filler only: three at an empty table, then one leaves for every
+    // human who joins. With three or more players the arena is all-human.
+    const desired = clamp(3 - humans, 0, 3);
     const bots = [...this.players.values()].filter((p) => p.bot);
     if (bots.length > desired) {
       for (let i = desired; i < bots.length; i++) this.players.delete(bots[i].id);

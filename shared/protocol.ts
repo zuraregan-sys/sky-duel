@@ -1,6 +1,8 @@
 import type { Quat, Vec3 } from './math';
 import type { HitZone, Systems } from './damage';
 
+export type WeatherKind = 'clear' | 'cloudy' | 'rain' | 'storm';
+
 export interface Profile {
   id: string;
   name: string;
@@ -41,6 +43,8 @@ export type ServerMsg =
   | { t: 'warn'; from: string; pct: number; ready: boolean; lockTime: number; missile?: boolean }
   | { t: 'msl'; id: string; o: string; target: string; p: Vec3; d: Vec3; s: number; burn: number; seeker: boolean }
   | { t: 'mslend'; id: string; p: Vec3; hit: string | null; water?: boolean }
+  | { t: 'weather'; kind: WeatherKind; until: number }
+  | { t: 'lightning'; p: Vec3; hit: string | null }
   | { t: 'dmg'; id: string; hp: number; by: string | null; zone: HitZone; p: Vec3 }
   | { t: 'sys'; id: string; sys: Systems }
   | { t: 'kill'; killer: string | null; victim: string; killerName: string; victimName: string; victimPlane: string; pos: Vec3; reason: string; zone?: HitZone }

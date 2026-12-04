@@ -1,6 +1,6 @@
 import { PLANES, PLANE_BY_ID, type PlaneSpec } from '../shared/planes';
 import { levelInfo, MAX_LEVEL } from '../shared/progression';
-import type { Profile, RosterEntry } from '../shared/protocol';
+import type { Profile, RosterEntry, WeatherKind } from '../shared/protocol';
 import { HangarPreview } from './scene/hangar';
 
 type ScreenName = 'menu' | 'hangar' | 'playing' | 'dead';
@@ -255,6 +255,7 @@ export class UI {
     </div>
     <div class="killfeed" data-el="killfeed" id="killfeed"></div>
   </div>
+  <div class="weather-tag" data-el="weather-tag"><span>WEATHER</span><b>CLEAR</b></div>
   <div class="hud-left">
     <div class="speedo panel">
       <div class="speed"><b data-el="hud-speed">0</b><span>KM/H</span></div>
@@ -338,6 +339,7 @@ export class UI {
   <div class="stall hidden" data-el="stall">STALL</div>
   <div class="hit-zone" data-el="hit-zone"></div>
   <div class="vignette" data-el="vignette"></div>
+  <div class="lightning-flash" data-el="lightning-flash"></div>
   <div class="alerts" data-el="alerts"></div>
   <div class="crosshair-msg hidden" data-el="crosshair-msg">RETURN TO COMBAT AREA</div>
 </div>
@@ -1025,6 +1027,26 @@ export class UI {
     const b = this.el['mute-btn'];
     b.textContent = muted ? '✕' : '♪';
     b.classList.toggle('muted', muted);
+  }
+
+  setWeather(kind: WeatherKind) {
+    const tag = this.el['weather-tag'];
+    if (!tag) return;
+    const label = kind === 'cloudy' ? 'OVERCAST' : kind === 'storm' ? 'THUNDERSTORM' : kind === 'rain' ? 'RAIN' : 'CLEAR';
+    const b = tag.querySelector('b');
+    if (b) b.textContent = label;
+    tag.classList.remove('clear', 'cloudy', 'rain', 'storm');
+    tag.classList.add(kind);
+  }
+
+  lightningFlash() {
+    const el = this.el['lightning-flash'];
+    if (!el) return;
+    el.classList.remove('flash');
+    // Restart the CSS animation even when strikes are close together.
+    void el.offsetWidth;
+    el.classList.add('flash');
+    window.setTimeout(() => el.classList.remove('flash'), 700);
   }
 
   private async shareGame() {

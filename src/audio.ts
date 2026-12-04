@@ -1,5 +1,6 @@
 import type { GunSample, PlaneKind, WeaponProfile } from '../shared/planes';
 import type { HitZone } from '../shared/damage';
+import type { WeatherKind } from '../shared/protocol';
 
 const SR = 44100;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -62,6 +63,18 @@ export class Sound {
     warLoop: null as AudioBuffer | null,
     warBoom: null as AudioBuffer | null,
   };
+  /** CC0 weather recordings: loopable beds plus thunder one-shots. */
+  private weatherBuffers = {
+    sea: null as AudioBuffer | null,
+    wind: null as AudioBuffer | null,
+    rain: null as AudioBuffer | null,
+    thunder: [] as AudioBuffer[],
+  };
+  private ambience = new Map<
+    'sea' | 'wind' | 'rain',
+    { gain: GainNode; filter: BiquadFilterNode }
+  >();
+  private weatherKind: WeatherKind = 'clear';
   private ready = false;
 
   private kind: PlaneKind | null = null;
@@ -191,6 +204,13 @@ export class Sound {
       'rocket-fire.mp3',
       'ambience-war.mp3',
       'ambience-missile.mp3',
+      'amb-sea.ogg',
+      'storm-rain.ogg',
+      'wind-whistle.ogg',
+      'thunder-strike.ogg',
+      'thunder-near.ogg',
+      'thunder-roll.ogg',
+      'thunder-distant.ogg',
     ];
     const files = new Map<string, AudioBuffer | null>();
     await Promise.all(names.map(async (name) => files.set(name, await load(name))));
@@ -291,8 +311,134 @@ export class Sound {
       );
     }
 
+    // Weather beds and thunder. All CC0 field recordings.
+    const sea = get('amb-sea.ogg');
+    if (sea) {
+      const start = Math.min(24, sea.duration * 0.2);
+      this.weatherBuffers.sea = this.loopify(
+        this.normalize(this.slice(sea, start, Math.min(38, sea.duration - start)), 0.7),
+      );
+    }
+    const gust = get('wind-whistle.ogg');
+    if (gust) {
+      this.weatherBuffers.wind = this.loopify(this.normalize(this.mono(gust), 0.62));
+    }
+    const rain = get('storm-rain.ogg');
+    if (rain) {
+      // Skip the opening clap so the bed loops as steady rain.
+      const start = Math.min(rain.duration * 0.3, 22);
+      this.weatherBuffers.rain = this.loopify(
+        this.normalize(this.slice(rain, start, Math.min(30, rain.duration - start)), 0.72),
+      );
+    }
+    const thunderFiles: Array<[string, number]> = [
+      ['thunder-strike.ogg', 14],
+      ['thunder-near.ogg', 9],
+      ['thunder-roll.ogg', 10],
+      ['thunder-distant.ogg', 6.5],
+    ];
+    for (const [file, maxLen] of thunderFiles) {
+      const buf = get(file);
+      if (!buf) continue;
+      const start = this.onset(buf);
+      const len = Math.min(maxLen, buf.duration - start);
+      if (len < 0.4) continue;
+      this.weatherBuffers.thunder.push(
+        this.normalize(this.fadeShot(this.slice(buf, start, len)), 0.92),
+      );
+    }
+
     this.startWarAmbience();
+    this.ensureWeatherLayers();
+    this.applyWeatherMix();
     console.info('[skyduel] CC0 recorded audio loaded');
+  }
+
+  /** One looping source per weather bed, started silent and faded by weather. */
+  private ensureWeatherLayers() {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const beds: Array<['sea' | 'wind' | 'rain', AudioBuffer | null, number]> = [
+      ['sea', this.weatherBuffers.sea, 780],
+      ['wind', this.weatherBuffers.wind, 1400],
+      ['rain', this.weatherBuffers.rain, 3800],
+    ];
+    for (const [id, buf, cutoff] of beds) {
+      if (!buf || this.ambience.has(id)) continue;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = cutoff;
+      filter.Q.value = 0.4;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.master);
+      src.start();
+      this.ambience.set(id, { gain, filter });
+    }
+  }
+
+  setWeather(kind: WeatherKind) {
+    this.weatherKind = kind;
+    this.ensureWeatherLayers();
+    this.applyWeatherMix();
+  }
+
+  private applyWeatherMix() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const k = this.weatherKind;
+    const levels: Record<'sea' | 'wind' | 'rain', number> = {
+      sea: k === 'clear' ? 0.1 : k === 'cloudy' ? 0.08 : k === 'rain' ? 0.05 : 0.035,
+      wind: k === 'clear' ? 0.035 : k === 'cloudy' ? 0.07 : k === 'rain' ? 0.1 : 0.15,
+      rain: k === 'clear' ? 0 : k === 'cloudy' ? 0.01 : k === 'rain' ? 0.11 : 0.15,
+    };
+    const cutoffs = { sea: 900, wind: 1900, rain: 5200 };
+    for (const [id, layer] of this.ambience) {
+      layer.gain.gain.setTargetAtTime(levels[id], ctx.currentTime, 1.8);
+      layer.filter.frequency.setTargetAtTime(cutoffs[id], ctx.currentTime, 1.8);
+    }
+  }
+
+  /** Distance-delayed thunder with distance-dependent low-pass and pan. */
+  thunder(pan = 0, dist = 0, near = false) {
+    const ctx = this.ctx;
+    const pool = this.weatherBuffers.thunder;
+    if (!this.ready || !ctx || !this.master || !pool.length) return;
+    const buf = near ? pool[0] : pool[Math.floor(Math.random() * pool.length)];
+    if (!buf) return;
+    const t = ctx.currentTime + Math.min(2.4, dist / 343);
+    const vol = clamp((near ? 1 : 0.78) / (1 + dist / 620), 0.08, 1);
+    const rate = 0.86 + Math.random() * 0.26;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = clamp(8600 - dist * 3.4, 420, 8600);
+    lp.Q.value = 0.35;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = clamp(pan, -1, 1);
+    src.connect(lp);
+    lp.connect(gain);
+    gain.connect(panner);
+    panner.connect(this.master);
+    if (this.reverbSend) {
+      const send = ctx.createGain();
+      send.gain.value = 0.45;
+      panner.connect(send);
+      send.connect(this.reverbSend);
+      window.setTimeout(() => send.disconnect(), 26000);
+    }
+    src.start(t);
+    src.stop(t + buf.duration / rate);
   }
 
   private startWarAmbience() {

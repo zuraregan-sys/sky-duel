@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { LANDMARKS } from '../../shared/terrain';
+import type { WeatherKind } from '../../shared/protocol';
 import { makeSkyEnvironment } from './environment';
 
 function makeSky(): THREE.Mesh {
@@ -33,12 +34,19 @@ function makeSky(): THREE.Mesh {
       void main() {
         vec3 dir = normalize(vPos);
         float h = dir.y;
-        vec3 c = mix(horizon, mid, smoothstep(0.0, 0.17, h));
+        float sunDot = max(dot(dir, sunDir), 0.0);
+        // Warm haze banks up toward the sun and thickens at the horizon.
+        vec3 haze = mix(horizon, sunColor, pow(sunDot, 3.0) * 0.5);
+        vec3 c = mix(haze, mid, smoothstep(0.0, 0.17, h));
         c = mix(c, top, smoothstep(0.12, 0.52, h));
         c = mix(bottom, c, smoothstep(-0.18, 0.012, h));
-        float sun = max(dot(dir, sunDir), 0.0);
-        c += sunColor * pow(sun, 260.0) * 0.9;
-        c += sunColor * pow(sun, 7.0) * 0.09;
+        c = mix(c, horizon, exp(-abs(h) * 9.0) * 0.2);
+        c += sunColor * pow(sunDot, 260.0) * 0.9;
+        c += sunColor * pow(sunDot, 7.0) * 0.1;
+        c += sunColor * pow(sunDot, 1.7) * 0.04;
+        // Faint high-altitude banding keeps the gradient from looking flat.
+        float bands = sin(dir.y * 42.0 + dir.x * 18.0) * 0.5 + sin(dir.z * 23.0 - dir.y * 31.0) * 0.5;
+        c += bands * 0.005 * smoothstep(0.03, 0.5, h);
         // Break up 8-bit gradient banding without a noise texture.
         float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
         c += (dither - 0.5) / 220.0;
@@ -160,6 +168,52 @@ export class World {
   waterMat: THREE.ShaderMaterial;
   clouds: THREE.InstancedMesh;
   time = 0;
+  private skyMat: THREE.ShaderMaterial;
+  private cloudMat: THREE.ShaderMaterial;
+  private hemi: THREE.HemisphereLight;
+  private fill: THREE.DirectionalLight;
+  private sunSprite: THREE.Sprite;
+  private weatherKind: WeatherKind = 'clear';
+  private weatherMix = 0;
+  private weatherTarget = 0;
+  private rain!: THREE.LineSegments;
+  private rainMat!: THREE.LineBasicMaterial;
+  private rainDrops: Array<{ x: number; y: number; z: number; len: number; speed: number }> = [];
+  private rainPositions!: Float32Array;
+  private bolts: Array<{ line: THREE.Line; life: number; max: number }> = [];
+  private lightningLight: THREE.PointLight;
+  private clearColors = {
+    top: new THREE.Color('#1b52ab'),
+    mid: new THREE.Color('#6ea9e4'),
+    horizon: new THREE.Color('#d3e8f7'),
+    bottom: new THREE.Color('#7fa8c6'),
+    fog: new THREE.Color('#cfe6f9'),
+    cloud: new THREE.Color('#ccdae5'),
+    sun: new THREE.Color('#fff1d6'),
+    hemiSky: new THREE.Color('#cfe8ff'),
+    hemiGround: new THREE.Color('#3d5d48'),
+    deep: new THREE.Color('#0a3147'),
+    crest: new THREE.Color('#286e84'),
+    waterSky: new THREE.Color('#6d9fc4'),
+    waterHorizon: new THREE.Color('#cfe6f9'),
+    waterSun: new THREE.Color('#fff0cf'),
+  };
+  private stormColors = {
+    top: new THREE.Color('#081019'),
+    mid: new THREE.Color('#1a2632'),
+    horizon: new THREE.Color('#56626c'),
+    bottom: new THREE.Color('#2b353c'),
+    fog: new THREE.Color('#6e7c86'),
+    cloud: new THREE.Color('#36414a'),
+    sun: new THREE.Color('#b7c4cf'),
+    hemiSky: new THREE.Color('#7a8b98'),
+    hemiGround: new THREE.Color('#1b252a'),
+    deep: new THREE.Color('#061923'),
+    crest: new THREE.Color('#1e3944'),
+    waterSky: new THREE.Color('#4b5a66'),
+    waterHorizon: new THREE.Color('#68737b'),
+    waterSun: new THREE.Color('#c8d4dd'),
+  };
 
   constructor(canvas: HTMLCanvasElement) {
     const touch =
@@ -188,14 +242,15 @@ export class World {
     this.sky = makeSky();
     this.sky.frustumCulled = false;
     this.scene.add(this.sky);
+    this.skyMat = this.sky.material as THREE.ShaderMaterial;
 
-    const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x3d5d48, 1.45);
-    this.scene.add(hemi);
+    this.hemi = new THREE.HemisphereLight(0xcfe8ff, 0x3d5d48, 1.45);
+    this.scene.add(this.hemi);
 
     // Cool bounce from the opposite side separates the wings from the fuselage.
-    const fill = new THREE.DirectionalLight(0x9ec8ff, 0.55);
-    fill.position.set(-600, 380, -520);
-    this.scene.add(fill);
+    this.fill = new THREE.DirectionalLight(0x9ec8ff, 0.55);
+    this.fill.position.set(-600, 380, -520);
+    this.scene.add(this.fill);
 
     this.sun = new THREE.DirectionalLight(0xfff1d6, 2.95);
     this.sun.position.set(700, 900, 400);
@@ -288,16 +343,28 @@ export class World {
 
           vec3 V = normalize(cameraPosition - vWorld);
           float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
-          fres = mix(0.02, 0.48, fres);
+          fres = mix(0.02, 0.56, fres);
 
           vec3 R = reflect(-V, N);
           vec3 reflected = mix(uHorizon, uSky, pow(clamp(R.y, 0.0, 1.0), 0.8));
           vec3 col = mix(uDeep, uCrest, smoothstep(0.32, 0.82, hC));
           col = mix(col, reflected, fres);
 
-          float spec = pow(max(dot(R, uSunDir), 0.0), 240.0);
-          col += uSunColor * spec * 0.28;
-          float foam = smoothstep(0.88, 0.97, hC) * 0.05;
+          // Two specular lobes plus animated glitter read as sun on open water.
+          vec3 H = normalize(V + uSunDir);
+          float ndh = max(dot(N, H), 0.0);
+          float tight = pow(ndh, 900.0) * 2.4;
+          float broad = pow(ndh, 48.0) * 0.14;
+          float glitter = pow(texture2D(uNoise, p * 0.09 + vec2(uTime * 0.021, -uTime * 0.016)).r, 16.0);
+          col += uSunColor * (tight + broad) * 0.5;
+          col += uSunColor * glitter * 0.45 * detail * smoothstep(0.15, 0.85, ndh + 0.25);
+          col += uSunColor * pow(max(dot(R, uSunDir), 0.0), 8.0) * 0.08;
+
+          // Slow drifting mottling fakes cloud shadows on the open sea.
+          float shade = texture2D(uNoise, p * 0.00035 + vec2(uTime * 0.0022, uTime * 0.0014)).r;
+          col *= mix(1.0, 0.8, smoothstep(0.42, 0.8, shade) * 0.75);
+
+          float foam = smoothstep(0.86, 0.97, hC) * (0.06 + glitter * 0.05);
           col = mix(col, vec3(0.8, 0.89, 0.94), foam);
 
           float fog = smoothstep(uFogNear, uFogFar, dist);
@@ -315,16 +382,22 @@ export class World {
     water.receiveShadow = false;
     this.scene.add(water);
 
-    const sunSprite = new THREE.Sprite(
+    this.sunSprite = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: makeSunTexture(), transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }),
     );
-    sunSprite.position.set(5200, 5600, -4600);
-    sunSprite.scale.set(2600, 2600, 1);
-    this.scene.add(sunSprite);
+    this.sunSprite.position.set(5200, 5600, -4600);
+    this.sunSprite.scale.set(2600, 2600, 1);
+    this.scene.add(this.sunSprite);
+
+    this.lightningLight = new THREE.PointLight(0xdff2ff, 0, 3200, 2);
+    this.lightningLight.position.set(0, -600, 0);
+    this.scene.add(this.lightningLight);
+    this.buildRain();
 
     this.buildIslands();
     this.clouds = this.buildClouds();
     this.scene.add(this.clouds);
+    this.cloudMat = this.clouds.material as THREE.ShaderMaterial;
 
     window.addEventListener('resize', () => this.resize());
   }
@@ -405,6 +478,8 @@ export class World {
       uniforms: {
         uTex: { value: makeCloudTexture() },
         uShade: { value: new THREE.Color('#ccdae5') },
+        uStorm: { value: 0 },
+        uOpacity: { value: 0.9 },
         uFogColor: { value: new THREE.Color(FOG_COLOR) },
         uFogNear: { value: FOG_NEAR * 0.7 },
         uFogFar: { value: FOG_FAR },
@@ -438,6 +513,8 @@ export class World {
         uniform sampler2D uTex;
         uniform vec3 uShade;
         uniform vec3 uSunDir;
+        uniform float uStorm;
+        uniform float uOpacity;
         varying vec2 vUv;
         varying float vSeed;
         varying float vFog;
@@ -448,12 +525,14 @@ export class World {
           if (a < 0.01) discard;
           float upper = smoothstep(0.08, 0.95, vUv.y);
           vec3 col = mix(uShade, vec3(1.0), upper * 0.85 + 0.15);
+          col = mix(col, vec3(0.18, 0.21, 0.25), uStorm * 0.68);
           float sun = max(dot(normalize(vec3(vUv - 0.5, 0.55)), uSunDir), 0.0);
-          col += vec3(1.0, 0.92, 0.8) * sun * 0.18 * (0.6 + vSeed * 0.4);
+          col += vec3(1.0, 0.92, 0.8) * sun * 0.18 * (0.6 + vSeed * 0.4) * (1.0 - uStorm * 0.8);
           vec3 fogC = vec3(0.81, 0.9, 0.976);
           col = mix(col, fogC, vFog * 0.9);
           a *= 1.0 - vFog * 0.85;
           a *= smoothstep(45.0, 240.0, vDist);
+          a *= uOpacity;
           gl_FragColor = vec4(col, a);
         }
       `,
@@ -491,6 +570,171 @@ export class World {
     return inst;
   }
 
+  private buildRain() {
+    const drops = 420;
+    const positions = new Float32Array(drops * 6);
+    this.rainDrops = [];
+    for (let i = 0; i < drops; i++) {
+      const x = (Math.random() - 0.5) * 190;
+      const y = (Math.random() - 0.5) * 150;
+      const z = (Math.random() - 0.5) * 190;
+      const len = 1.2 + Math.random() * 3.4;
+      const speed = 70 + Math.random() * 50;
+      this.rainDrops.push({ x, y, z, len, speed });
+      positions[i * 6] = x;
+      positions[i * 6 + 1] = y;
+      positions[i * 6 + 2] = z;
+      positions[i * 6 + 3] = x;
+      positions[i * 6 + 4] = y - len;
+      positions[i * 6 + 5] = z;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    this.rainMat = new THREE.LineBasicMaterial({
+      color: 0x9db9cc,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.rain = new THREE.LineSegments(geo, this.rainMat);
+    this.rain.frustumCulled = false;
+    this.rain.visible = false;
+    this.rain.renderOrder = 3;
+    this.scene.add(this.rain);
+    this.rainPositions = positions;
+  }
+
+  /** Weather is server-driven; the client eases toward the target atmosphere. */
+  setWeather(kind: WeatherKind) {
+    this.weatherKind = kind;
+    this.weatherTarget =
+      kind === 'clear' ? 0 : kind === 'cloudy' ? 0.3 : kind === 'rain' ? 0.68 : 1;
+  }
+
+  strikeLightning(pos: [number, number, number]) {
+    const start = new THREE.Vector3(pos[0] + (Math.random() - 0.5) * 160, 1200 + Math.random() * 220, pos[2] + (Math.random() - 0.5) * 160);
+    const end = new THREE.Vector3(pos[0], Math.max(0, pos[1]), pos[2]);
+    const points: THREE.Vector3[] = [start];
+    const segments = 12;
+    for (let i = 1; i <= segments; i++) {
+      const t = i / segments;
+      const p = start.clone().lerp(end, t);
+      const spread = (1 - t) * 58 + 8;
+      p.x += (Math.random() - 0.5) * spread;
+      p.z += (Math.random() - 0.5) * spread;
+      points.push(p);
+    }
+    const makeLine = (pts: THREE.Vector3[]) => {
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({
+          color: 0xdff4ff,
+          transparent: true,
+          opacity: 1,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      line.frustumCulled = false;
+      this.scene.add(line);
+      this.bolts.push({ line, life: 0.55, max: 0.55 });
+    };
+    makeLine(points);
+    // A shorter fork makes the bolt read as lightning rather than a single line.
+    const forkStart = points[6].clone();
+    const fork: THREE.Vector3[] = [forkStart];
+    for (let i = 1; i <= 5; i++) {
+      const t = i / 5;
+      fork.push(
+        new THREE.Vector3(
+          forkStart.x + (Math.random() - 0.5) * 170 * t,
+          forkStart.y - t * 180,
+          forkStart.z + (Math.random() - 0.5) * 170 * t,
+        ),
+      );
+    }
+    makeLine(fork);
+    this.lightningLight.position.set(end.x, end.y + 260, end.z);
+    this.lightningLight.intensity = 34;
+  }
+
+  private updateWeather(dt: number) {
+    const mix = this.weatherMix;
+    this.weatherMix += (this.weatherTarget - this.weatherMix) * (1 - Math.exp(-dt * 0.28));
+    const clear = this.clearColors;
+    const storm = this.stormColors;
+
+    const u = this.skyMat.uniforms;
+    (u.top.value as THREE.Color).lerpColors(clear.top, storm.top, mix);
+    (u.mid.value as THREE.Color).lerpColors(clear.mid, storm.mid, mix);
+    (u.horizon.value as THREE.Color).lerpColors(clear.horizon, storm.horizon, mix);
+    (u.bottom.value as THREE.Color).lerpColors(clear.bottom, storm.bottom, mix);
+
+    const fog = this.scene.fog as THREE.Fog;
+    fog.color.lerpColors(clear.fog, storm.fog, mix);
+    fog.near = THREE.MathUtils.lerp(FOG_NEAR, 650, mix);
+    fog.far = THREE.MathUtils.lerp(FOG_FAR, 5400, mix);
+
+    this.sun.intensity = THREE.MathUtils.lerp(3.1, 0.45, mix);
+    this.sun.color.lerpColors(clear.sun, storm.sun, mix);
+    this.hemi.intensity = THREE.MathUtils.lerp(1.5, 0.5, mix);
+    this.hemi.color.lerpColors(clear.hemiSky, storm.hemiSky, mix);
+    this.hemi.groundColor.lerpColors(clear.hemiGround, storm.hemiGround, mix);
+    this.fill.intensity = THREE.MathUtils.lerp(0.68, 0.18, mix);
+    (this.sunSprite.material as THREE.SpriteMaterial).opacity = 1 - mix * 0.92;
+    this.scene.environmentIntensity = 0.85 - mix * 0.48;
+    this.renderer.toneMappingExposure = 1.1 - mix * 0.2;
+
+    const wu = this.waterMat.uniforms;
+    (wu.uFogColor.value as THREE.Color).copy(fog.color);
+    wu.uFogNear.value = fog.near;
+    wu.uFogFar.value = fog.far;
+    (wu.uDeep.value as THREE.Color).lerpColors(clear.deep, storm.deep, mix);
+    (wu.uCrest.value as THREE.Color).lerpColors(clear.crest, storm.crest, mix);
+    (wu.uSky.value as THREE.Color).lerpColors(clear.waterSky, storm.waterSky, mix);
+    (wu.uHorizon.value as THREE.Color).lerpColors(clear.waterHorizon, storm.waterHorizon, mix);
+    (wu.uSunColor.value as THREE.Color).lerpColors(clear.waterSun, storm.waterSun, mix);
+
+    const cu = this.cloudMat.uniforms;
+    (cu.uShade.value as THREE.Color).lerpColors(clear.cloud, storm.cloud, mix);
+    cu.uStorm.value = mix;
+    cu.uOpacity.value = 0.9 + mix * 0.1;
+    (cu.uFogColor.value as THREE.Color).copy(fog.color);
+
+    this.clouds.rotation.y += dt * (0.0028 + mix * 0.009);
+
+    this.rain.position.copy(this.camera.position);
+    if (mix > 0.04) {
+      this.rain.visible = true;
+      this.rainMat.opacity = mix * 0.34;
+      const attr = this.rain.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < this.rainDrops.length; i++) {
+        const drop = this.rainDrops[i];
+        drop.y -= drop.speed * dt;
+        if (drop.y < -78) drop.y += 160;
+        this.rainPositions[i * 6 + 1] = drop.y;
+        this.rainPositions[i * 6 + 4] = drop.y - drop.len;
+      }
+      attr.needsUpdate = true;
+    } else {
+      this.rain.visible = false;
+    }
+
+    this.lightningLight.intensity *= Math.exp(-dt * 9);
+    for (let i = this.bolts.length - 1; i >= 0; i--) {
+      const bolt = this.bolts[i];
+      bolt.life -= dt;
+      const mat = bolt.line.material as THREE.LineBasicMaterial;
+      mat.opacity = Math.max(0, bolt.life / bolt.max);
+      if (bolt.life <= 0) {
+        this.scene.remove(bolt.line);
+        bolt.line.geometry.dispose();
+        mat.dispose();
+        this.bolts.splice(i, 1);
+      }
+    }
+  }
+
   resize() {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
@@ -504,7 +748,7 @@ export class World {
     this.sun.position.set(focus.x + 700, focus.y + 900, focus.z + 420);
     this.sunTarget.updateMatrixWorld();
     this.waterMat.uniforms.uTime.value = this.time;
-    this.clouds.rotation.y += dt * 0.0028;
+    this.updateWeather(dt);
   }
 
   render() {

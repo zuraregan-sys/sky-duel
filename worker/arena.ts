@@ -35,7 +35,7 @@ import {
   type HitZone,
   type Systems,
 } from '../shared/damage';
-import type { Profile, RosterEntry, SnapshotEntry } from '../shared/protocol';
+import type { Profile, RosterEntry, SnapshotEntry, WeatherKind } from '../shared/protocol';
 
 const TICK_MS = 50;
 const RESPAWN_MS = 4200;
@@ -63,6 +63,10 @@ const BOT_NAMES = [
 ];
 const BOT_PLANES = ['mustang', 'spitfire', 'zero', 'corsair', 'sabre'];
 const BATTLE_SIZE = 12;
+const WEATHER_MS = 600000;
+const WEATHER_CYCLE: WeatherKind[] = ['clear', 'cloudy', 'rain', 'storm', 'rain', 'cloudy'];
+const LIGHTNING_DAMAGE = 24;
+const LIGHTNING_HIT_CHANCE = 0.06;
 const MISSILE_MIN_RANGE = 250;
 const MISSILE_MAX_RANGE = 1750;
 const MISSILE_BOOST = 3.6;
@@ -177,6 +181,10 @@ export class Arena {
   private msgBudget = new Map<WebSocket, { tokens: number; last: number; strikes: number }>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastTick = 0;
+  private weather: WeatherKind = 'clear';
+  private weatherIndex = 0;
+  private weatherUntil = 0;
+  private nextLightningAt = 0;
   private botSeed = 0;
   private missileSeed = 0;
   private missiles = new Map<string, Missile>();
@@ -255,6 +263,7 @@ export class Arena {
     if (this.timer) return;
     this.lastTick = Date.now();
     this.balanceBots();
+    if (!this.weatherUntil) this.rotateWeather(Date.now(), true);
     this.timer = setInterval(() => this.tick(), TICK_MS);
   }
 
@@ -488,6 +497,7 @@ export class Arena {
       roster: this.roster(),
       self: { p: p.pos, q: p.q, plane: p.plane },
     });
+    this.send(ws, { t: 'weather', kind: this.weather, until: this.weatherUntil });
     this.broadcastRoster();
     this.ensureTimer();
   }
@@ -919,7 +929,7 @@ export class Arena {
     now: number,
     zone: HitZone = 'fuselage',
     point?: Vec3,
-    reason: 'shot' | 'missile' = 'shot',
+    reason: 'shot' | 'missile' | 'lightning' = 'shot',
   ) {
     if (!target.alive) return;
     if (now < target.invulnUntil) return;
@@ -1278,10 +1288,43 @@ export class Arena {
 
   // ---------------------------------------------------------------- tick
 
+  private rotateWeather(now: number, initial = false) {
+    if (initial) this.weatherIndex = Math.floor(Math.random() * WEATHER_CYCLE.length);
+    else this.weatherIndex = (this.weatherIndex + 1) % WEATHER_CYCLE.length;
+    this.weather = WEATHER_CYCLE[this.weatherIndex];
+    this.weatherUntil = now + WEATHER_MS;
+    this.nextLightningAt = this.weather === 'storm' ? now + rnd(4000, 10000) : 0;
+    this.broadcast({ t: 'weather', kind: this.weather, until: this.weatherUntil });
+  }
+
+  private strikeLightning(now: number) {
+    this.nextLightningAt = now + rnd(9000, 22000);
+    const alive = [...this.players.values()].filter((p) => p.alive);
+    const near = alive.length && Math.random() < 0.45 ? alive[Math.floor(Math.random() * alive.length)] : null;
+    let hit: Player | null = null;
+    if (alive.length && Math.random() < LIGHTNING_HIT_CHANCE) {
+      hit = alive[Math.floor(Math.random() * alive.length)];
+    }
+    let pos: Vec3;
+    if (hit) {
+      pos = [hit.pos[0], hit.pos[1] + 4, hit.pos[2]];
+    } else if (near) {
+      pos = [near.pos[0] + rnd(-90, 90), 0, near.pos[2] + rnd(-90, 90)];
+    } else {
+      const a = Math.random() * Math.PI * 2;
+      const r = 200 + Math.random() * 2400;
+      pos = [Math.cos(a) * r, 0, Math.sin(a) * r];
+    }
+    this.broadcast({ t: 'lightning', p: pos, hit: hit ? hit.id : null });
+    if (hit) this.damage(hit, LIGHTNING_DAMAGE, null, now, 'fuselage', pos, 'lightning');
+  }
+
   private tick() {
     const now = Date.now();
     const dt = clamp((now - this.lastTick) / 1000, 0.01, 0.12);
     this.lastTick = now;
+    if (now >= this.weatherUntil) this.rotateWeather(now);
+    if (this.weather === 'storm' && now >= this.nextLightningAt) this.strikeLightning(now);
     for (const p of this.players.values()) {
       if (!p.bot) {
         if (!p.alive) continue;

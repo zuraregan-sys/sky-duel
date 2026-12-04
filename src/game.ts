@@ -115,8 +115,11 @@ interface MissileVisual {
   id: string;
   group: THREE.Group;
   flame: THREE.Mesh;
+  glow: THREE.Sprite;
   pos: THREE.Vector3;
   dir: THREE.Vector3;
+  targetPos: THREE.Vector3;
+  targetDir: THREE.Vector3;
   speed: number;
   burn: number;
   lastTrail: number;
@@ -145,6 +148,8 @@ interface Particle {
   drag: number;
   gravity: number;
   additive: boolean;
+  /** Fade exponent: lower values hold their opacity longer. */
+  fadeK: number;
 }
 
 function radialTexture(inner: string, mid: string, outer: string): THREE.Texture {
@@ -391,6 +396,7 @@ export class Game {
   private nextWarBoom = 0;
   private bulletGeo = new THREE.BoxGeometry(0.26, 0.26, 9);
   private bulletGlowGeo = new THREE.BoxGeometry(0.72, 0.72, 19);
+  private mslQ = new THREE.Quaternion();
   private tracerCache = new Map<
     string,
     { mesh: THREE.MeshBasicMaterial; glow: THREE.MeshBasicMaterial; trail: THREE.LineBasicMaterial }
@@ -812,6 +818,16 @@ export class Game {
       case 'mslend':
         this.onMissileEnd(m);
         break;
+      case 'weather':
+        this.world.setWeather(m.kind);
+        this.ui.setWeather(m.kind);
+        this.sound.setWeather(m.kind);
+        if (m.kind === 'storm') this.ui.toast('THUNDERSTORM', 'Lightning is active. Watch the sky.', 'bad');
+        else if (m.kind === 'rain') this.ui.toast('RAIN', 'Visibility is dropping.', 'normal');
+        break;
+      case 'lightning':
+        this.onLightning(m);
+        break;
       case 'dmg':
         if (m.id === this.myId) {
           this.hp = m.hp;
@@ -1049,7 +1065,9 @@ export class Game {
             ? 'WING SHEARED'
             : reason === 'hangar'
               ? 'FORFEIT'
-              : 'SHOT DOWN';
+              : reason === 'lightning'
+                ? 'LIGHTNING'
+                : 'SHOT DOWN';
     this.ui.showDeath(killerName, planeOf(this.myPlane).name, detail, title);
     this.ui.setCrosshairMsg(null);
     this.ui.setStall(0);
@@ -1285,7 +1303,7 @@ export class Game {
         youKilled ? 'you' : youDied ? 'death' : 'normal',
       );
     } else {
-      const how = m.reason === 'terrain' ? 'CRASHED' : m.reason === 'missile' ? 'MISSILE' : forfeit ? 'FORFEIT' : 'SPLASHED';
+      const how = m.reason === 'terrain' ? 'CRASHED' : m.reason === 'missile' ? 'MISSILE' : m.reason === 'lightning' ? 'LIGHTNING' : forfeit ? 'FORFEIT' : 'SPLASHED';
       this.ui.killfeed(`${feedName(m.victimName, m.victim === this.myId)} <span class="kf-icon">⌁</span> <span class="kf-sys">${how}</span>`, m.victim === this.myId ? 'death' : 'normal');
     }
     const victim = this.remotes.get(m.victim);
@@ -1347,9 +1365,11 @@ export class Game {
                   ? 'MISSILE IMPACT'
                   : m.reason === 'hangar'
                     ? 'LEFT THE FIGHT'
-                    : m.zone && m.zone !== 'fuselage'
-                      ? `${systemsLabel(m.zone).toUpperCase()} DAMAGE`
-                      : 'AIRFRAME DESTROYED';
+                    : m.reason === 'lightning'
+                      ? 'STRUCK BY LIGHTNING'
+                      : m.zone && m.zone !== 'fuselage'
+                        ? `${systemsLabel(m.zone).toUpperCase()} DAMAGE`
+                        : 'AIRFRAME DESTROYED';
       this.die(m.killerName || (m.reason === 'hangar' ? 'THE HANGAR' : 'THE SEA'), m.reason, detail);
     } else if (m.victim === this.myId && this.mode === 'hangar') {
       const label = m.reason === 'hangar' ? 'FORFEIT' : m.reason === 'missile' ? 'MISSILE HIT' : 'SHOT DOWN';
@@ -1359,6 +1379,17 @@ export class Game {
           : 'You were shot down before reaching the hangar.';
       this.ui.toast(label, sub, 'bad');
     }
+  }
+
+  private onLightning(m: Extract<ServerMsg, { t: 'lightning' }>) {
+    if (this.mode !== 'playing' && this.mode !== 'dead') return;
+    this.world.strikeLightning(m.p as [number, number, number]);
+    const { pan, dist } = this.soundPos(m.p);
+    const near = m.hit === this.myId || dist < 260;
+    this.sound.thunder(pan, dist, near);
+    this.ui.lightningFlash();
+    if (dist < 1100) this.shake = Math.max(this.shake, 0.25 + (1 - dist / 1100) * 0.9);
+    if (m.hit === this.myId) this.ui.toast('LIGHTNING STRIKE', 'The storm found you.', 'bad');
   }
 
   private onEnemyShot(id: string, p: Vec3, d: Vec3, speed: number, n = 1) {
@@ -1451,18 +1482,35 @@ export class Game {
     if (m.burn > 0) {
       const { pan, dist } = this.soundPos(m.p);
       this.sound.rocketLaunch(pan, dist, own);
-      this.muzzleAt(m.p, '#ffd39a');
-      for (let i = 0; i < 4; i++) {
+      this.muzzleAt(m.p, '#ffd39a', 1.8);
+      // Launch smoke leaves the rail visibly, then the motor trail takes over.
+      for (let i = 0; i < 10; i++) {
+        const spread = i < 5 ? 0.5 : 2.4;
         this.addParticle(
           pos.clone(),
-          new THREE.Vector3((Math.random() - 0.5) * 9, -1 + Math.random() * 4, (Math.random() - 0.5) * 9),
-          0.9 + Math.random() * 0.6,
-          0.8,
-          5 + Math.random() * 3,
+          new THREE.Vector3((Math.random() - 0.5) * spread * 9, -1 + Math.random() * 5, (Math.random() - 0.5) * spread * 9),
+          1.1 + Math.random() * 0.9,
+          1.6 + Math.random() * 1.2,
+          9 + Math.random() * 7,
           this.smokeTex,
           false,
-          0x9a9d9f,
-          0.4,
+          i < 5 ? 0xd8d8d8 : 0x9a9d9f,
+          i < 5 ? 0.55 : 0.4,
+          true,
+        );
+      }
+      for (let i = 0; i < 5; i++) {
+        this.addParticle(
+          pos.clone(),
+          new THREE.Vector3((Math.random() - 0.5) * 12, (Math.random() - 0.3) * 8, (Math.random() - 0.5) * 12),
+          0.22 + Math.random() * 0.18,
+          2.2 + Math.random() * 1.5,
+          7 + Math.random() * 4,
+          this.fireTex,
+          true,
+          0xffc070,
+          0.8,
+          true,
         );
       }
     }
@@ -1470,8 +1518,11 @@ export class Game {
       id: m.id,
       group,
       flame,
+      glow,
       pos,
       dir,
+      targetPos: pos.clone(),
+      targetDir: dir.clone(),
       speed: m.s,
       burn: m.burn,
       lastTrail: 0,
@@ -1483,32 +1534,107 @@ export class Game {
   private onMissileUpdate(m: Extract<ServerMsg, { t: 'msl' }>) {
     let visual = this.missileVisuals.get(m.id);
     if (!visual) visual = this.createMissileVisual(m);
-    visual.pos.set(m.p[0], m.p[1], m.p[2]);
-    visual.dir.set(m.d[0], m.d[1], m.d[2]).normalize();
+    // Do not snap to the packet position: packets arrive at ~28 Hz and the raw
+    // jump reads as stutter. Store the target and ease toward it each frame.
+    visual.targetPos.set(m.p[0], m.p[1], m.p[2]);
+    visual.targetDir.set(m.d[0], m.d[1], m.d[2]);
+    if (visual.targetDir.lengthSq() > 1e-6) visual.targetDir.normalize();
     visual.speed = m.s;
     visual.burn = m.burn;
-    visual.group.position.copy(visual.pos);
-    visual.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), visual.dir);
     const { pan, dist } = this.soundPos(m.p);
     this.sound.rocketMotor(m.id, m.burn > 0, pan, dist, m.o === this.myId);
-    const flameMat = visual.flame.material as THREE.MeshBasicMaterial;
-    const boost = m.burn > 0 ? 1 : 0.25;
-    flameMat.opacity = 0.3 + boost * 0.55;
-    visual.flame.scale.set(1, 1, 0.6 + boost * (0.75 + m.s / 900));
-    const now = performance.now();
-    if (now - visual.lastTrail > 55) {
-      visual.lastTrail = now;
-      this.addParticle(
-        visual.pos.clone(),
-        new THREE.Vector3(0, 1.2, 0),
-        0.9 + Math.random() * 0.6,
-        0.55,
-        5 + Math.random() * 2,
-        this.smokeTex,
-        false,
-        0x55595d,
-        0.46,
-      );
+  }
+
+  private updateMissiles(dt: number, now: number) {
+    const posK = 1 - Math.exp(-dt * 22);
+    const rotK = 1 - Math.exp(-dt * 16);
+    const fwd = new THREE.Vector3(0, 0, -1);
+    for (const v of this.missileVisuals.values()) {
+      v.pos.lerp(v.targetPos, posK);
+      v.dir.lerp(v.targetDir, posK);
+      if (v.dir.lengthSq() < 1e-5) v.dir.copy(v.targetDir);
+      else v.dir.normalize();
+      v.group.position.copy(v.pos);
+      this.mslQ.setFromUnitVectors(fwd, v.dir);
+      v.group.quaternion.slerp(this.mslQ, rotK);
+
+      const boost = v.burn > 0 ? 1 : 0.16;
+      const flicker = 0.82 + Math.random() * 0.36;
+      const flameMat = v.flame.material as THREE.MeshBasicMaterial;
+      flameMat.opacity = (0.18 + boost * 0.55) * flicker;
+      const width = 0.85 + boost * 0.3;
+      v.flame.scale.set(width, width, (0.5 + boost * (1.5 + v.speed / 620)) * flicker);
+      const glowScale = (0.8 + boost * (0.72 + v.speed / 1500)) * flicker;
+      v.glow.scale.setScalar(glowScale);
+      (v.glow.material as THREE.SpriteMaterial).opacity = (0.2 + boost * 0.34) * flicker;
+
+      const interval = v.burn > 0 ? 44 : 90;
+      if (now - v.lastTrail >= interval) {
+        v.lastTrail = now;
+        const back = v.pos.clone().addScaledVector(v.dir, -3.2);
+        const jitter = () => (Math.random() - 0.5) * 1.6;
+        const lift = 0.7 + Math.random() * 1.5;
+        const slow = v.burn > 0 ? 1 : 1.2;
+        // Two-tone smoke: a cool shadow puff and a lit puff read against both
+        // a bright sky and a dark storm deck. It lingers like a real exhaust.
+        this.addParticle(
+          back,
+          new THREE.Vector3(jitter(), lift, jitter()),
+          (3.4 + Math.random() * 0.9) * slow,
+          v.burn > 0 ? 2.4 + Math.random() * 1.1 : 1.4,
+          v.burn > 0 ? 15 + Math.random() * 7 : 19 + Math.random() * 7,
+          this.smokeTex,
+          false,
+          0x8b9297,
+          v.burn > 0 ? 0.8 : 0.72,
+          true,
+          0.55,
+        );
+        if (Math.random() < 0.65) {
+          this.addParticle(
+            back.clone().add(new THREE.Vector3(0.9, 0.8, 0.9)),
+            new THREE.Vector3(jitter(), lift * 0.7, jitter()),
+            (2.6 + Math.random() * 0.8) * slow,
+            v.burn > 0 ? 1.6 + Math.random() * 0.8 : 1.0,
+            v.burn > 0 ? 11 + Math.random() * 5 : 14 + Math.random() * 5,
+            this.smokeTex,
+            false,
+            0xf4f7f9,
+            v.burn > 0 ? 0.7 : 0.66,
+            true,
+            0.6,
+          );
+        }
+        if (v.burn > 0) {
+          // Bright motor plume right behind the nozzle.
+          this.addParticle(
+            v.pos.clone().addScaledVector(v.dir, -1.9),
+            new THREE.Vector3(jitter() * 2, 0.5 + Math.random(), jitter() * 2),
+            0.22 + Math.random() * 0.18,
+            2.4 + Math.random() * 1.1,
+            6 + Math.random() * 4,
+            this.fireTex,
+            true,
+            0xffb85c,
+            0.95,
+            true,
+          );
+          if (Math.random() < 0.4) {
+            this.addParticle(
+              v.pos.clone().addScaledVector(v.dir, -2.4),
+              new THREE.Vector3(jitter() * 9, jitter() * 9, jitter() * 9),
+              0.3 + Math.random() * 0.3,
+              0.6,
+              2.6,
+              this.fireTex,
+              true,
+              0xfff0b0,
+              0.95,
+              true,
+            );
+          }
+        }
+      }
     }
   }
 
@@ -1520,13 +1646,16 @@ export class Game {
       visual.group.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         mesh.geometry?.dispose();
+        const mat = (mesh as THREE.Mesh).material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat?.dispose();
       });
       this.missileVisuals.delete(m.id);
     }
     if (m.water) {
-      this.splash(m.p, 0.8);
+      this.splash(m.p, 1.05);
     } else {
-      this.explode(m.p, 0.75);
+      this.explode(m.p, 1.0);
     }
     const { pan, dist: blastDist } = this.soundPos(m.p);
     if (blastDist < 1200) {
@@ -1968,8 +2097,8 @@ export class Game {
   private animateMesh(mesh: PlaneMesh | null, dt: number, throttle: number, now: number, gLoad = 1, stick = 0, bank = 0) {
     if (!mesh) return;
     const load = clamp((gLoad - 1) / 6, 0, 1.6);
-    const flexY = load * 0.55 + clamp(stick, 0, 1) * 0.08 + Math.sin(now * 0.017) * 0.015 * load;
-    const flexX = clamp(bank, -1.4, 1.4) * 0.2 * load;
+    const flexY = load * 0.95 + clamp(stick, 0, 1) * 0.12 + Math.sin(now * 0.017) * 0.02 * load;
+    const flexX = clamp(bank, -1.4, 1.4) * 0.3 * load;
     mesh.flex.value.x += (flexX - mesh.flex.value.x) * Math.min(1, dt * 5);
     mesh.flex.value.y += (flexY - mesh.flex.value.y) * Math.min(1, dt * 5);
     mesh.applyFlex();
@@ -2518,9 +2647,9 @@ export class Game {
     );
   }
 
-  private muzzleAt(pos: Vec3, colour = '#ffd070') {
+  private muzzleAt(pos: Vec3, colour = '#ffd070', size = 1) {
     const p = new THREE.Vector3(pos[0], pos[1], pos[2]);
-    this.addParticle(p, new THREE.Vector3(0, 0, 0), 0.06, 2.4, 5.5, this.fireTex, true, colour);
+    this.addParticle(p, new THREE.Vector3(0, 0, 0), 0.06, 2.4 * size, 5.5 * size, this.fireTex, true, colour);
   }
 
   private addParticle(
@@ -2533,8 +2662,12 @@ export class Game {
     additive: boolean,
     color: THREE.ColorRepresentation = 0xffffff,
     opacity = 0.9,
+    urgent = false,
+    fadeK = 1.25,
   ) {
-    if (this.particles.length > this.maxParticles) return;
+    // Missile trails and explosions may overrun the soft budget a little: they
+    // are the effects the player is actually looking at.
+    if (this.particles.length > this.maxParticles + (urgent ? 180 : 0)) return;
     const map =
       tex === this.smokeTex
         ? this.smokeTextures[Math.floor(Math.random() * this.smokeTextures.length)]
@@ -2578,6 +2711,7 @@ export class Game {
       drag: additive ? 0.9 + Math.random() * 0.9 : 0.7 + Math.random() * 0.7,
       gravity: additive && sizeMid < 4 ? 16 : 0,
       additive,
+      fadeK,
     });
   }
 
@@ -2757,7 +2891,7 @@ export class Game {
       const grow = p.size0 + (p.size1 - p.size0) * Math.pow(t, 0.65);
       const flicker = 1 + Math.sin(p.age * 8 + p.phase) * 0.04;
       p.sprite.scale.setScalar(grow * flicker);
-      const fade = p.additive ? Math.pow(1 - t, 1.6) : Math.min(1, t * 8) * Math.pow(1 - t, 1.25);
+      const fade = p.additive ? Math.pow(1 - t, 1.6) : Math.min(1, t * 8) * Math.pow(1 - t, p.fadeK);
       p.sprite.material.opacity = clamp(fade, 0, 1) * p.opacity;
       if (p.life <= 0) {
         this.world.scene.remove(p.sprite);
@@ -2875,6 +3009,7 @@ export class Game {
       this.world.update(dt, new THREE.Vector3(this.pos[0], this.pos[1], this.pos[2]));
     }
 
+    this.updateMissiles(dt, now);
     this.updateBullets(dt);
     this.updateParticles(dt);
     this.updateWrecks(dt);

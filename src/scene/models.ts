@@ -604,9 +604,9 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     polygonOffsetUnits: -1,
   });
 
-  // Subtle airframe flex. The vertex shader bows the fuselage, wings and tail
-  // around the centreline under G-load without changing the collision or
-  // network pose. z is the longitudinal axis in model space.
+  // Airframe flex. The vertex shader bows the fuselage along its length and
+  // lifts the wingtips under positive G without changing collision or the
+  // network pose. z is longitudinal, x is span in model space.
   const flex = { value: new THREE.Vector2(0, 0) };
   for (const mat of [bodyMat, wingMat, accentMat, darkMat, metalMat, glassMat, panelMat]) {
     mat.onBeforeCompile = (shader) => {
@@ -616,12 +616,13 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
         shader.vertexShader.replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-           float flexCurve = position.z * position.z;
-           transformed.x += uFlex.x * flexCurve * 0.006;
-           transformed.y += uFlex.y * flexCurve * 0.006;`,
+           float flexAlong = position.z * position.z;
+           float flexSpan = position.x * position.x;
+           transformed.x += uFlex.x * flexAlong * 0.012;
+           transformed.y += uFlex.y * (flexAlong * 0.013 + flexSpan * 0.018);`,
         );
     };
-    mat.customProgramCacheKey = () => 'plane-flex-v1';
+    mat.customProgramCacheKey = () => 'plane-flex-v2';
   }
 
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D = g) => {
@@ -1257,11 +1258,12 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     }
   }
   const applyFlex = () => {
-    const fx = flex.value.x * 0.006;
-    const fy = flex.value.y * 0.006;
+    const fx = flex.value.x * 0.012;
+    const fy = flex.value.y * 0.013;
+    const spanK = 1.38;
     for (const part of flexParts) {
-      const curve = part.z * part.z;
-      part.obj.position.x = part.x + fx * curve;
+      const curve = part.z * part.z + part.x * part.x * spanK;
+      part.obj.position.x = part.x + fx * part.z * part.z;
       part.obj.position.y = part.y + fy * curve;
     }
     for (const hole of holes.children) {
@@ -1270,8 +1272,8 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
         hole.userData.flexBase = hole.position.clone();
         continue;
       }
-      const curve = base.z * base.z;
-      hole.position.x = base.x + fx * curve;
+      const curve = base.z * base.z + base.x * base.x * spanK;
+      hole.position.x = base.x + fx * base.z * base.z;
       hole.position.y = base.y + fy * curve;
     }
   };

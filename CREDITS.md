@@ -23,5 +23,12 @@ normalised and filtered by the game at runtime.
 | `public/audio/rocket-fire.mp3` | Missile firing fl.mp3 | NHMWretched | https://freesound.org/s/151858/ | CC0 |
 | `public/audio/ambience-war.mp3` | Rapid Fire Sub Machine Gun distant.wav | SuperPhat | https://freesound.org/s/417690/ | CC0 |
 | `public/audio/ambience-missile.mp3` | Destruction of the missile | the_yura | https://freesound.org/s/741267/ | CC0 |
+| `public/audio/amb-sea.ogg` | 20250330_10h07 windy - Canet Théâtre de la Mer - Sea ambience | Sadiquecat | https://freesound.org/s/796011/ | CC0 |
+| `public/audio/wind-whistle.ogg` | PP wind 1.m4a | ideaph | https://freesound.org/s/627879/ | CC0 |
+| `public/audio/storm-rain.ogg` | Rain and Thunders | humanoide9000 | https://freesound.org/s/324588/ | CC0 |
+| `public/audio/thunder-strike.ogg` | Thunder strike | AyaDrevis | https://freesound.org/s/652690/ | CC0 |
+| `public/audio/thunder-near.ogg` | Thunder 07 | Emulius | https://freesound.org/s/744722/ | CC0 |
+| `public/audio/thunder-roll.ogg` | thunder7.wav | nednednerb | https://freesound.org/s/38250/ | CC0 |
+| `public/audio/thunder-distant.ogg` | thunder11 | saha213131 | https://freesound.org/s/696550/ | CC0 |
 
 If you replace any of these files, update this table and keep the licence compatible.

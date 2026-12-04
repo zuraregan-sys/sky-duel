@@ -634,27 +634,39 @@ export class World {
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
       uniforms: { uTime: { value: 0 } },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
+        varying float vDist;
         void main() {
           vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vec4 world = modelMatrix * vec4(position, 1.0);
+          vDist = distance(cameraPosition, world.xyz);
+          gl_Position = projectionMatrix * viewMatrix * world;
         }
       `,
       fragmentShader: /* glsl */ `
         uniform float uTime;
         varying vec2 vUv;
+        varying float vDist;
         void main() {
           float r = vUv.y;
           float ang = vUv.x * 6.2831853;
+          // Fade the fine surf detail with distance so it cannot shimmer.
+          float detail = 1.0 - smoothstep(500.0, 2200.0, vDist);
           vec3 shallow = vec3(0.32, 0.76, 0.73);
           vec3 deep = vec3(0.07, 0.34, 0.41);
           vec3 col = mix(shallow, deep, smoothstep(0.0, 0.85, r));
-          float surf = sin(r * 36.0 - uTime * 0.9 + sin(ang * 9.0 + uTime * 0.25) * 3.0) * 0.5 + 0.5;
-          float foam = smoothstep(0.55, 0.95, surf) * smoothstep(1.0, 0.2, r);
+          float surf =
+            sin(r * 26.0 - uTime * 0.7 + sin(ang * 7.0 + uTime * 0.2) * 2.5) * 0.5 + 0.5;
+          float foam = smoothstep(0.6, 0.95, surf) * smoothstep(1.0, 0.35, r);
+          foam *= 0.25 + 0.75 * detail;
           col = mix(col, vec3(0.88, 0.96, 0.96), foam * 0.8);
-          float alpha = (1.0 - smoothstep(0.05, 0.9, r)) * 0.58 + foam * 0.25;
+          float alpha =
+            (1.0 - smoothstep(0.05, 0.95, r)) * (0.32 + 0.26 * detail) + foam * 0.25;
           gl_FragColor = vec4(col, min(alpha, 0.82));
         }
       `,
@@ -687,7 +699,7 @@ export class World {
         const rr = coastlineRadius(land, ang) * f;
         const lx = Math.cos(ang) * rr;
         const lz = Math.sin(ang) * rr;
-        const y = skirt ? -14 : landHeightAt(land, land.x + lx, land.z + lz);
+        const y = skirt ? -14 : landHeightAt(land, land.x + lx, land.z + lz) - 0.55 * Math.pow(f, 12);
         positions.push(lx, y, lz);
       }
     }
@@ -775,7 +787,7 @@ export class World {
   /** Turquoise shallows and animated surf around the irregular coastline. */
   private buildShoreRing(land: Landmass) {
     const SEG = 96;
-    const fractions = [0.91, 1.0, 1.12, 1.32];
+    const fractions = [1.005, 1.08, 1.2, 1.4];
     const positions: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];

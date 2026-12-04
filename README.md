@@ -41,7 +41,7 @@ Impacts are classified in the target's local frame, validated server-side:
 | **Tail** | reduced pitch/turn authority |
 | **Fuselage** | hull damage |
 
-The HUD **SYSTEMS** panel tracks ENG / WING / TAIL damage. Every impact punches a visible hole and scorch into the airframe; each hole also leaks a thin smoke wisp, so a damaged aircraft trails smoke from where it was actually hit. Losing a wing, fin or propeller is visible on the model itself. Damaged engines add heavier smoke (and fire at critical damage).
+The HUD **SYSTEMS** panel tracks ENG / WING / TAIL damage. Every impact punches a visible hole and scorch into the airframe; each hole also leaks a thin smoke wisp, so a damaged aircraft trails smoke from where it was actually hit. **Cosmetic parts physically break off**: ailerons/flaps, pitot tube, fin/stabilizer tips, exhaust stacks, antenna and radiator housings can be torn away and tumble behind the aircraft. Losing a wing, fin or propeller is visible on the model itself. Damaged engines add heavier smoke (and fire at critical damage).
 
 ![Battle damage](docs/damage.jpg)
 

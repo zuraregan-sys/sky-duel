@@ -20,6 +20,10 @@ export interface PlaneMesh {
   fire: THREE.Group;
   /** Local-space flame origins, for trailing fire/smoke particles. */
   firePoints: Vec3[];
+  /** Cosmetic parts that can break off when hit. */
+  detachables: Array<{ mesh: THREE.Mesh; zone: HitZone }>;
+  /** Hide a matching part and return a free-floating clone in world space. */
+  detach(zone: HitZone): { mesh: THREE.Mesh; pos: THREE.Vector3 } | null;
   addHole(local: Vec3, zone: HitZone, size?: number): void;
   applySystems(sys: Systems): void;
   resetDamage(): void;
@@ -552,6 +556,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   };
   const damageSurfaces: THREE.Mesh[] = [];
   const holePoints: Vec3[] = [];
+  const detachables: Array<{ mesh: THREE.Mesh; zone: HitZone }> = [];
 
   // ---------------------------------------------------------- fuselage
   const body = add(loftBody(cfg.stations), bodyMat);
@@ -575,6 +580,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       for (let i = 0; i < 3; i++) {
         const stack = add(new THREE.BoxGeometry(0.16, 0.09, 0.28), metalMat);
         stack.position.set(side * (cfg.cowl.r + 0.02), 0.16 - i * 0.16, cfg.cowl.z + 0.3 + i * 0.18);
+        detachables.push({ mesh: stack, zone: 'engine' });
       }
     }
   }
@@ -644,14 +650,37 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       housing.position.set(x, cfg.wingPos.y - 0.19, cfg.wingPos.z + 0.25);
       const mouth = add(new THREE.BoxGeometry(0.36, 0.12, 0.08), darkMat);
       mouth.position.set(x, cfg.wingPos.y - 0.19, cfg.wingPos.z - 0.37);
+      detachables.push({ mesh: housing, zone: 'wing' });
     }
   }
+
+  // Separate aileron/flap surfaces give the wings actual control-surface detail
+  // and can be torn away by damage.
+  const chordAt = (x: number) => {
+    const t = Math.min(1, Math.max(0, x / cfg.wing.span));
+    return cfg.wing.style === 'elliptical'
+      ? cfg.wing.tip + (cfg.wing.root - cfg.wing.tip) * Math.sqrt(Math.max(0, 1 - t * t))
+      : cfg.wing.root + (cfg.wing.tip - cfg.wing.root) * t;
+  };
 
   const wingTopY = (x: number) =>
     cfg.wingPos.y +
     wingDihedral(cfg.wing.style, x) +
     cfg.wing.thickness * (1 - 0.48 * (x / cfg.wing.span)) * 0.5 +
     0.025;
+
+  for (const side of [-1, 1]) {
+    for (const x of [2.4, 4.0]) {
+      if (x > cfg.wing.span - 0.45) continue;
+      const surface = add(new THREE.BoxGeometry(0.72, 0.035, 0.32), wingMat);
+      surface.position.set(
+        side * (x + 0.38),
+        wingTopY(x) + 0.018,
+        cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span) + chordAt(x) * 0.4,
+      );
+      detachables.push({ mesh: surface, zone: 'wing' });
+    }
+  }
 
   // wing panel lines
   for (const side of [-1, 1]) {
@@ -674,6 +703,13 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     stab.position.set(side * 0.18, cfg.tail.y, cfg.tail.z);
     stab.scale.x = side;
     damageSurfaces.push(stab);
+    const tip = add(new THREE.BoxGeometry(0.55, 0.035, 0.3), wingMat);
+    tip.position.set(
+      side * (cfg.tail.span * 0.9 + 0.18),
+      cfg.tail.y + 0.01,
+      cfg.tail.z + cfg.tail.sweep * 0.9,
+    );
+    detachables.push({ mesh: tip, zone: 'tail' });
   }
 
   const finGeo = wingGeometry({ span: cfg.fin.height, root: cfg.fin.root, tip: cfg.fin.tip, sweep: cfg.fin.sweep, thickness: 0.14, style: 'straight' });
@@ -686,6 +722,9 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     fin.rotation.z = cfg.fin.twin ? x * (cfg.fin.cant ?? 0.16) : 0;
     fins.push(fin);
     damageSurfaces.push(fin);
+    const tip = add(new THREE.BoxGeometry(0.36, 0.28, 0.06), accentMat);
+    tip.position.set(x, cfg.fin.y + cfg.fin.height * 0.82, cfg.fin.z + cfg.fin.sweep * 0.75);
+    detachables.push({ mesh: tip, zone: 'tail' });
   }
 
   // ---------------------------------------------------------- cockpit
@@ -706,6 +745,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   }
   const antenna = add(new THREE.BoxGeometry(0.02, 0.42, 0.02), darkMat);
   antenna.position.set(0, 1.05, cfg.canopy.z + 1.3);
+  detachables.push({ mesh: antenna, zone: 'fuselage' });
 
   // ---------------------------------------------------------- livery
   const liveryMat = (color: string) =>
@@ -833,6 +873,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   const pitot = add(new THREE.CylinderGeometry(0.025, 0.025, 0.9, 5), metalMat);
   pitot.rotation.x = Math.PI / 2;
   pitot.position.set(-(cfg.wing.span + 0.15), wingTopY(cfg.wing.span) - 0.03, cfg.wingPos.z + cfg.wing.sweep - 1.1);
+  detachables.push({ mesh: pitot, zone: 'wing' });
 
   // Gun barrels: fighters here carried 1-6 muzzles, so the model and the
   // firing salvo both follow the aircraft's real armament count.
@@ -1055,6 +1096,27 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     holes.add(rim);
   };
 
+  const detach = (zone: HitZone) => {
+    let list = detachables.filter((d) => d.mesh.visible && d.zone === zone);
+    if (!list.length) list = detachables.filter((d) => d.mesh.visible);
+    if (!list.length) return null;
+    const part = list[Math.floor(Math.random() * list.length)];
+    g.updateMatrixWorld(true);
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    part.mesh.getWorldPosition(pos);
+    part.mesh.getWorldQuaternion(quat);
+    part.mesh.getWorldScale(scale);
+    part.mesh.visible = false;
+    const clone = part.mesh.clone();
+    clone.position.copy(pos);
+    clone.quaternion.copy(quat);
+    clone.scale.copy(scale);
+    clone.castShadow = true;
+    return { mesh: clone, pos };
+  };
+
   const applySystems = (sys: Systems) => {
     wingL.visible = sys.wingL < 3;
     wingR.visible = sys.wingR < 3;
@@ -1085,6 +1147,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     holes.clear();
     holePoints.length = 0;
     fire.visible = false;
+    for (const d of detachables) d.mesh.visible = true;
   };
 
   g.scale.setScalar(spec.model.scale);
@@ -1101,6 +1164,8 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     holePoints,
     fire,
     firePoints,
+    detachables,
+    detach,
     addHole,
     applySystems,
     resetDamage,

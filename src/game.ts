@@ -122,6 +122,13 @@ interface MissileVisual {
   lastTrail: number;
 }
 
+interface DebrisPart {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  spin: THREE.Vector3;
+  life: number;
+}
+
 interface Particle {
   sprite: THREE.Sprite;
   vel: THREE.Vector3;
@@ -251,6 +258,7 @@ export class Game {
   private ripples: Ripple[] = [];
   private pendingBlasts: PendingBlast[] = [];
   private missileVisuals = new Map<string, MissileVisual>();
+  private debrisParts: DebrisPart[] = [];
   private lockState = { target: '', pct: 0, ready: false, ammo: 0, reason: '' };
   private lastLockRequest = 0;
   private lastLockTarget = '';
@@ -611,6 +619,9 @@ export class Game {
           this.shake = Math.min(1.4, this.shake + (m.zone === 'engine' ? 0.55 : 0.35));
           const local = qRotate(qConj(this.visualQ), sub(m.p, this.pos));
           this.ownMesh?.addHole(local, m.zone ?? 'fuselage');
+          if (this.ownMesh && Math.random() < 0.6) {
+            this.detachDebris(this.ownMesh, m.zone ?? 'fuselage', this.pos, this.visualQ, this.vel);
+          }
         } else {
           const r = this.remotes.get(m.id);
           if (r) {
@@ -620,6 +631,11 @@ export class Game {
               m.p[2] - r.pos.z,
             ]);
             r.mesh.addHole(local, m.zone ?? 'fuselage');
+            if (Math.random() < 0.6) {
+              const rq: Quat = [r.quat.x, r.quat.y, r.quat.z, r.quat.w];
+              const rspeed = r.samples[r.samples.length - 1]?.s ?? 0;
+              this.detachDebris(r.mesh, m.zone ?? 'fuselage', [r.pos.x, r.pos.y, r.pos.z], rq, scale(qForward(rq), rspeed));
+            }
             if (m.by !== this.myId) this.hitSpark(new THREE.Vector3(m.p[0], m.p[1], m.p[2]));
           }
           if (m.by === this.myId) {
@@ -2061,6 +2077,63 @@ export class Game {
     }
   }
 
+  private detachDebris(mesh: PlaneMesh, zone: HitZone, pos: Vec3, q: Quat, vel: Vec3) {
+    const part = mesh.detach(zone);
+    if (!part) return;
+    const world = part.pos;
+    const away = norm([
+      world.x - pos[0] + (Math.random() - 0.5) * 2,
+      world.y - pos[1] + Math.random() * 1.5,
+      world.z - pos[2] + (Math.random() - 0.5) * 2,
+    ]);
+    const velPart = new THREE.Vector3(
+      vel[0] * 0.72 + away[0] * (6 + Math.random() * 11),
+      vel[1] * 0.5 + away[1] * (4 + Math.random() * 8) + 2,
+      vel[2] * 0.72 + away[2] * (6 + Math.random() * 11),
+    );
+    part.mesh.castShadow = true;
+    this.world.scene.add(part.mesh);
+    this.debrisParts.push({
+      mesh: part.mesh,
+      vel: velPart,
+      spin: new THREE.Vector3(
+        (Math.random() - 0.5) * 10,
+        (Math.random() - 0.5) * 10,
+        (Math.random() - 0.5) * 10,
+      ),
+      life: 4.5 + Math.random() * 2,
+    });
+    this.hitSpark(world.clone());
+    this.addParticle(
+      world.clone(),
+      new THREE.Vector3(0, 1.5, 0),
+      0.9,
+      0.5,
+      4,
+      this.smokeTex,
+      false,
+      0x44484b,
+      0.4,
+    );
+  }
+
+  private updateDebris(dt: number) {
+    for (let i = this.debrisParts.length - 1; i >= 0; i--) {
+      const d = this.debrisParts[i];
+      d.life -= dt;
+      d.vel.y -= 9.81 * dt;
+      d.vel.multiplyScalar(1 - dt * 0.3);
+      d.mesh.position.addScaledVector(d.vel, dt);
+      d.mesh.rotation.x += d.spin.x * dt;
+      d.mesh.rotation.y += d.spin.y * dt;
+      d.mesh.rotation.z += d.spin.z * dt;
+      if (d.life <= 0 || d.mesh.position.y < 0.2) {
+        this.world.scene.remove(d.mesh);
+        this.debrisParts.splice(i, 1);
+      }
+    }
+  }
+
   private spawnDebris(pos: Vec3, q: Quat, local: Vec3, count: number) {
     const world = add(pos, qRotate(q, local));
     for (let i = 0; i < count; i++) {
@@ -2397,6 +2470,7 @@ export class Game {
     this.updateBullets(dt);
     this.updateParticles(dt);
     this.updateWrecks(dt);
+    this.updateDebris(dt);
     this.updatePendingBlasts(now);
     this.updateRipples(dt);
     this.updateHoleSmoke(now);

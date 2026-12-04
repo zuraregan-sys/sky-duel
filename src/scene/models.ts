@@ -20,6 +20,10 @@ export interface PlaneMesh {
   fire: THREE.Group;
   /** Local-space flame origins, for trailing fire/smoke particles. */
   firePoints: Vec3[];
+  /** Vertex-shader fuselage flex uniform (x = lateral, y = vertical). */
+  flex: { value: THREE.Vector2 };
+  /** Re-apply the rigid attachment offsets for the current flex value. */
+  applyFlex(): void;
   /** Cosmetic parts that can break off when hit. */
   detachables: Array<{ mesh: THREE.Mesh; zone: HitZone }>;
   /** Hide a matching part and return a free-floating clone in world space. */
@@ -492,19 +496,72 @@ function starShape(outer: number, inner: number) {
 
 let detailCache: THREE.CanvasTexture | null = null;
 let flameCache: THREE.CanvasTexture | null = null;
+let exhaustCache: THREE.CanvasTexture | null = null;
+
+function exhaustTexture(): THREE.CanvasTexture {
+  if (exhaustCache) return exhaustCache;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createLinearGradient(0, 0, 0, 128);
+  // UV v=1 is the cone tip, v=0 is the nozzle base.
+  g.addColorStop(0, 'rgba(255,255,255,0)');
+  g.addColorStop(0.38, 'rgba(180,230,255,0.22)');
+  g.addColorStop(0.72, 'rgba(220,245,255,0.55)');
+  g.addColorStop(1, 'rgba(255,255,255,0.9)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  exhaustCache = tex;
+  return tex;
+}
 
 function flameTexture(): THREE.CanvasTexture {
   if (flameCache) return flameCache;
   const c = document.createElement('canvas');
-  c.width = c.height = 64;
+  c.width = c.height = 128;
   const ctx = c.getContext('2d')!;
-  const g = ctx.createRadialGradient(32, 34, 2, 32, 32, 31);
-  g.addColorStop(0, 'rgba(255,255,235,1)');
-  g.addColorStop(0.25, 'rgba(255,226,140,0.95)');
-  g.addColorStop(0.6, 'rgba(255,130,40,0.55)');
-  g.addColorStop(1, 'rgba(255,60,0,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
+  ctx.clearRect(0, 0, 128, 128);
+
+  // Teardrop flame: a hot base with a tapering, irregular tip.
+  for (let i = 0; i < 7; i++) {
+    const y = 102 - i * 9;
+    const x = 64 + (Math.random() - 0.5) * (10 - i);
+    const r = 42 - i * 4.2;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const a = 0.22 + i * 0.06;
+    g.addColorStop(0, `rgba(255,255,235,${a})`);
+    g.addColorStop(0.4, `rgba(255,226,140,${a * 0.8})`);
+    g.addColorStop(0.76, `rgba(255,130,40,${a * 0.4})`);
+    g.addColorStop(1, 'rgba(255,60,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+  }
+  const core = ctx.createRadialGradient(64, 96, 0, 64, 96, 26);
+  core.addColorStop(0, 'rgba(255,255,245,0.9)');
+  core.addColorStop(0.5, 'rgba(255,240,180,0.4)');
+  core.addColorStop(1, 'rgba(255,180,70,0)');
+  ctx.fillStyle = core;
+  ctx.fillRect(0, 0, 128, 128);
+
+  // Ragged edges.
+  ctx.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 12; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const d = 28 + Math.random() * 28;
+    const x = 64 + Math.cos(ang) * d;
+    const y = 64 + Math.sin(ang) * d * 1.2;
+    const r = 5 + Math.random() * 13;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(0,0,0,${0.12 + Math.random() * 0.3})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   flameCache = tex;
@@ -546,6 +603,26 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
+
+  // Subtle airframe flex. The vertex shader bows the fuselage, wings and tail
+  // around the centreline under G-load without changing the collision or
+  // network pose. z is the longitudinal axis in model space.
+  const flex = { value: new THREE.Vector2(0, 0) };
+  for (const mat of [bodyMat, wingMat, accentMat, darkMat, metalMat, glassMat, panelMat]) {
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uFlex = flex;
+      shader.vertexShader =
+        'uniform vec2 uFlex;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           float flexCurve = position.z * position.z;
+           transformed.x += uFlex.x * flexCurve * 0.006;
+           transformed.y += uFlex.y * flexCurve * 0.006;`,
+        );
+    };
+    mat.customProgramCacheKey = () => 'plane-flex-v1';
+  }
 
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D = g) => {
     const mesh = new THREE.Mesh(geo, mat);
@@ -951,37 +1028,69 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       const nozzle = add(nozzleGeo, metalMat);
       nozzle.position.set(x, 0, cfg.nozzles.z);
       const glow = new THREE.Mesh(
-        new THREE.CircleGeometry(cfg.nozzles.r * 0.72, 18),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(accent), transparent: true, opacity: 0.95, side: THREE.DoubleSide }),
+        new THREE.CircleGeometry(cfg.nozzles.r * 0.55, 18),
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(accent),
+          transparent: true,
+          opacity: 0.7,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
       );
-      glow.position.set(x, 0, cfg.nozzles.z + 0.38);
+      glow.position.set(x, 0, cfg.nozzles.z + 0.42);
       glow.userData.jetFlame = 'glow';
       g.add(glow);
       glows.push(glow);
+      const exhaust = exhaustTexture();
       const outer = new THREE.Mesh(
-        new THREE.ConeGeometry(cfg.nozzles.r * 0.62, 2.9, 16, 3, true),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(accent), transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false }),
+        new THREE.ConeGeometry(cfg.nozzles.r * 0.46, 2.2, 16, 3, true),
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(accent),
+          map: exhaust,
+          transparent: true,
+          opacity: 0.2,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
       );
       outer.rotation.x = Math.PI / 2;
-      outer.position.set(x, 0, cfg.nozzles.z + 1.55);
+      outer.position.set(x, 0, cfg.nozzles.z + 1.52);
       outer.userData.jetFlame = 'outer';
       g.add(outer);
       glows.push(outer);
       const inner = new THREE.Mesh(
-        new THREE.ConeGeometry(cfg.nozzles.r * 0.3, 1.5, 12, 2, true),
-        new THREE.MeshBasicMaterial({ color: 0xc9f4ff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
+        new THREE.ConeGeometry(cfg.nozzles.r * 0.22, 1.1, 12, 2, true),
+        new THREE.MeshBasicMaterial({
+          color: 0xc9f4ff,
+          map: exhaust,
+          transparent: true,
+          opacity: 0.55,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
       );
       inner.rotation.x = Math.PI / 2;
-      inner.position.set(x, 0, cfg.nozzles.z + 0.82);
+      inner.position.set(x, 0, cfg.nozzles.z + 0.97);
       inner.userData.jetFlame = 'inner';
       g.add(inner);
       glows.push(inner);
       const spike = new THREE.Mesh(
-        new THREE.ConeGeometry(cfg.nozzles.r * 0.24, 4.4, 10, 2, true),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(accent), transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false }),
+        new THREE.ConeGeometry(cfg.nozzles.r * 0.14, 3.2, 10, 2, true),
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(accent),
+          map: exhaust,
+          transparent: true,
+          opacity: 0.12,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
       );
       spike.rotation.x = Math.PI / 2;
-      spike.position.set(x, 0, cfg.nozzles.z + 2.3);
+      spike.position.set(x, 0, cfg.nozzles.z + 2.02);
       spike.userData.jetFlame = 'spike';
       g.add(spike);
       glows.push(spike);
@@ -1134,6 +1243,39 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     }
   };
 
+  // Attached parts follow the same bend as the hull at their local z
+  // station. This keeps nozzles, fins and the propeller aligned with the
+  // flexing fuselage instead of floating beside it.
+  const flexParts: Array<{ obj: THREE.Object3D; x: number; y: number; z: number }> = [];
+  for (const obj of g.children) {
+    if (obj === fire) {
+      for (const child of obj.children) {
+        flexParts.push({ obj: child, x: child.position.x, y: child.position.y, z: child.position.z });
+      }
+    } else {
+      flexParts.push({ obj, x: obj.position.x, y: obj.position.y, z: obj.position.z });
+    }
+  }
+  const applyFlex = () => {
+    const fx = flex.value.x * 0.006;
+    const fy = flex.value.y * 0.006;
+    for (const part of flexParts) {
+      const curve = part.z * part.z;
+      part.obj.position.x = part.x + fx * curve;
+      part.obj.position.y = part.y + fy * curve;
+    }
+    for (const hole of holes.children) {
+      const base = hole.userData.flexBase as THREE.Vector3 | undefined;
+      if (!base) {
+        hole.userData.flexBase = hole.position.clone();
+        continue;
+      }
+      const curve = base.z * base.z;
+      hole.position.x = base.x + fx * curve;
+      hole.position.y = base.y + fy * curve;
+    }
+  };
+
   const resetDamage = () => {
     wingL.visible = true;
     wingR.visible = true;
@@ -1147,6 +1289,8 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     holes.clear();
     holePoints.length = 0;
     fire.visible = false;
+    flex.value.set(0, 0);
+    applyFlex();
     for (const d of detachables) d.mesh.visible = true;
   };
 
@@ -1164,6 +1308,8 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     holePoints,
     fire,
     firePoints,
+    flex,
+    applyFlex,
     detachables,
     detach,
     addHole,

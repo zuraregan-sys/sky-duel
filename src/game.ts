@@ -137,6 +137,14 @@ interface Particle {
   size0: number;
   size1: number;
   opacity: number;
+  age: number;
+  spin: number;
+  phase: number;
+  swirl: number;
+  rise: number;
+  drag: number;
+  gravity: number;
+  additive: boolean;
 }
 
 function radialTexture(inner: string, mid: string, outer: string): THREE.Texture {
@@ -149,6 +157,118 @@ function radialTexture(inner: string, mid: string, outer: string): THREE.Texture
   g.addColorStop(1, outer);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function puffTexture(fire: boolean, seed: number): THREE.Texture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+  let state = seed * 9301 + 49297;
+  const rnd = () => {
+    state = (state * 9301 + 49297) % 233280;
+    return state / 233280;
+  };
+  const half = size / 2;
+
+  // Overlapping soft lobes make each puff irregular instead of a single disc.
+  const lobes = fire ? 11 : 8;
+  for (let i = 0; i < lobes; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const dist = rnd() * size * 0.26;
+    const x = half + Math.cos(ang) * dist;
+    const y = half + Math.sin(ang) * dist * (fire ? 0.75 : 1);
+    const r = fire ? size * (0.11 + rnd() * 0.16) : size * (0.13 + rnd() * 0.21);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    if (fire) {
+      const a = 0.18 + rnd() * 0.26;
+      g.addColorStop(0, `rgba(255,255,255,${a})`);
+      g.addColorStop(0.35, `rgba(255,242,205,${a * 0.75})`);
+      g.addColorStop(0.72, `rgba(255,172,82,${a * 0.35})`);
+      g.addColorStop(1, 'rgba(255,80,20,0)');
+    } else {
+      const a = 0.1 + rnd() * 0.2;
+      g.addColorStop(0, `rgba(255,255,255,${a})`);
+      g.addColorStop(0.5, `rgba(255,255,255,${a * 0.5})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+    }
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  // Dense centre: hot for fire, soft body for smoke.
+  const core = ctx.createRadialGradient(half, half, 0, half, half, size * (fire ? 0.23 : 0.31));
+  if (fire) {
+    core.addColorStop(0, 'rgba(255,255,255,0.7)');
+    core.addColorStop(0.4, 'rgba(255,245,210,0.28)');
+    core.addColorStop(1, 'rgba(255,180,90,0)');
+  } else {
+    core.addColorStop(0, 'rgba(255,255,255,0.22)');
+    core.addColorStop(0.55, 'rgba(255,255,255,0.1)');
+    core.addColorStop(1, 'rgba(255,255,255,0)');
+  }
+  ctx.fillStyle = core;
+  ctx.fillRect(0, 0, size, size);
+
+  // Erode the outer edge so the sprite reads as a wisp rather than a circle.
+  ctx.globalCompositeOperation = 'destination-out';
+  const erodes = fire ? 6 : 22;
+  for (let i = 0; i < erodes; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const dist = size * (0.27 + rnd() * 0.21);
+    const x = half + Math.cos(ang) * dist;
+    const y = half + Math.sin(ang) * dist;
+    const r = size * (0.04 + rnd() * 0.11);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(0,0,0,${0.1 + rnd() * 0.35})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function shockwaveTexture(): THREE.Texture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d')!;
+  const half = size / 2;
+  const g = ctx.createRadialGradient(half, half, size * 0.22, half, half, size * 0.49);
+  g.addColorStop(0, 'rgba(255,255,255,0)');
+  g.addColorStop(0.55, 'rgba(255,255,255,0)');
+  g.addColorStop(0.72, 'rgba(255,255,255,0.45)');
+  g.addColorStop(0.82, 'rgba(255,255,255,0.85)');
+  g.addColorStop(0.9, 'rgba(255,255,255,0.3)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+
+  // Break the ring so it reads as a shockwave rather than a perfect bubble.
+  ctx.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 36; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = size * (0.28 + Math.random() * 0.2);
+    const x = half + Math.cos(a) * r;
+    const y = half + Math.sin(a) * r;
+    const er = size * (0.015 + Math.random() * 0.07);
+    const eg = ctx.createRadialGradient(x, y, 0, x, y, er);
+    eg.addColorStop(0, `rgba(0,0,0,${0.2 + Math.random() * 0.6})`);
+    eg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = eg;
+    ctx.fillRect(0, 0, size, size);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -272,11 +392,14 @@ export class Game {
     string,
     { mesh: THREE.MeshBasicMaterial; glow: THREE.MeshBasicMaterial; trail: THREE.LineBasicMaterial }
   >();
-  private fireTex = radialTexture('rgba(255,255,235,1)', 'rgba(255,168,60,0.85)', 'rgba(255,60,0,0)');
-  private smokeTex = radialTexture('rgba(120,120,120,0.55)', 'rgba(80,80,80,0.35)', 'rgba(40,40,40,0)');
+  private fireTextures = [puffTexture(true, 3), puffTexture(true, 7), puffTexture(true, 11)];
+  private fireTex = this.fireTextures[0];
+  private smokeTextures = [puffTexture(false, 5), puffTexture(false, 13), puffTexture(false, 21), puffTexture(false, 29)];
+  private smokeTex = this.smokeTextures[0];
   private splashTex = radialTexture('rgba(255,255,255,0.95)', 'rgba(170,230,255,0.6)', 'rgba(120,200,235,0)');
   private wreckGeo = new THREE.BoxGeometry(1, 1, 1);
   private wreckMats = new Map<string, THREE.MeshStandardMaterial>();
+  private shockwaveTex = shockwaveTexture();
   private ringTex = (() => {
     const c = document.createElement('canvas');
     c.width = c.height = 128;
@@ -1523,7 +1646,7 @@ export class Game {
     }
 
     this.applyOwnTransform();
-    this.animateMesh(this.ownMesh, dt, this.throttle, now);
+    this.animateMesh(this.ownMesh, dt, this.throttle, now, this.gForce, this.stick, this.bank);
 
     if (now - this.lastStateSent >= 50) {
       this.lastStateSent = now;
@@ -1745,7 +1868,17 @@ export class Game {
       const remoteSpec = planeOf(r.plane);
       const lastSample = r.samples[r.samples.length - 1];
       const remoteThrottle = clamp((lastSample?.s ?? remoteSpec.speed * 0.7) / remoteSpec.speed, 0, 1);
-      this.animateMesh(r.mesh, dt, remoteThrottle, performance.now());
+      let remoteG = 1;
+      if (s.length >= 2) {
+        const q1 = s[s.length - 2];
+        const q2 = s[s.length - 1];
+        const f1 = qForward(q1.q);
+        const f2 = qForward(q2.q);
+        const angle = Math.acos(clamp(dot(f1, f2), -1, 1));
+        const spanMs = Math.max(50, q2.t - q1.t);
+        remoteG = clamp(1 + ((angle / (spanMs / 1000)) * q2.s) / 9.81, 1, 9);
+      }
+      this.animateMesh(r.mesh, dt, remoteThrottle, performance.now(), remoteG);
       const holeNow = performance.now();
       const burning = r.alive && r.hp > 0 && r.hp / Math.max(1, r.maxHp) <= 0.3;
       r.mesh.fire.visible = burning;
@@ -1767,8 +1900,14 @@ export class Game {
     }
   }
 
-  private animateMesh(mesh: PlaneMesh | null, dt: number, throttle: number, now: number) {
+  private animateMesh(mesh: PlaneMesh | null, dt: number, throttle: number, now: number, gLoad = 1, stick = 0, bank = 0) {
     if (!mesh) return;
+    const load = clamp((gLoad - 1) / 6, 0, 1.6);
+    const flexY = load * 0.55 + clamp(stick, 0, 1) * 0.08 + Math.sin(now * 0.017) * 0.015 * load;
+    const flexX = clamp(bank, -1.4, 1.4) * 0.2 * load;
+    mesh.flex.value.x += (flexX - mesh.flex.value.x) * Math.min(1, dt * 5);
+    mesh.flex.value.y += (flexY - mesh.flex.value.y) * Math.min(1, dt * 5);
+    mesh.applyFlex();
     mesh.prop.rotation.z += dt * (14 + throttle * 34);
     const th = clamp(throttle, 0, 1);
     if (mesh.jet) {
@@ -1779,17 +1918,17 @@ export class Game {
         if (!kind) continue;
         const mat = g.material as THREE.MeshBasicMaterial;
         if (kind === 'glow') {
-          g.scale.setScalar((0.82 + th * 0.42) * flicker);
-          mat.opacity = 0.6 + th * 0.4;
+          g.scale.setScalar((0.75 + th * 0.35) * flicker);
+          mat.opacity = 0.5 + th * 0.35;
         } else if (kind === 'outer') {
-          g.scale.set(0.8 + th * 0.3, 0.8 + th * 0.3, (0.72 + th * 1.05 + ab * 1.35) * flicker);
-          mat.opacity = 0.12 + th * 0.22 + ab * 0.28;
+          g.scale.set(0.9 + th * 0.2, 0.9 + th * 0.2, (0.6 + th * 0.7 + ab * 0.8) * flicker);
+          mat.opacity = 0.08 + th * 0.12 + ab * 0.18;
         } else if (kind === 'inner') {
-          g.scale.set(0.75 + th * 0.4, 0.75 + th * 0.4, (0.55 + th * 0.8 + ab * 0.55) * flicker);
-          mat.opacity = 0.28 + th * 0.32 + ab * 0.25;
+          g.scale.set(0.85 + th * 0.25, 0.85 + th * 0.25, (0.5 + th * 0.5 + ab * 0.4) * flicker);
+          mat.opacity = 0.2 + th * 0.2 + ab * 0.16;
         } else if (kind === 'spike') {
-          g.scale.set(0.6 + th * 0.5, 0.6 + th * 0.5, (0.35 + th * 0.7 + ab * 1.6) * flicker);
-          mat.opacity = 0.04 + th * 0.1 + ab * 0.22;
+          g.scale.set(0.8 + th * 0.3, 0.8 + th * 0.3, (0.3 + th * 0.5 + ab * 1.0) * flicker);
+          mat.opacity = 0.02 + th * 0.04 + ab * 0.1;
         }
       }
     } else {
@@ -1944,28 +2083,48 @@ export class Game {
     this.blastLight.position.copy(p);
     this.blastLight.intensity = 10 + power * 8;
     // White-hot core.
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 3; i++) {
       this.addParticle(
         p.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3)),
         new THREE.Vector3(0, 2, 0),
         0.18 + Math.random() * 0.12,
-        7 + Math.random() * 5,
-        24 + Math.random() * 12,
+        5 + Math.random() * 4,
+        18 + Math.random() * 12,
         this.fireTex,
         true,
-        0xffb347,
+        0xffcf7a,
       );
     }
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < 24; i++) {
       const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.35, Math.random() - 0.5).normalize();
-      const vel = dir.multiplyScalar((10 + Math.random() * 52) * power);
-      const life = 0.55 + Math.random() * 1.0;
-      this.addParticle(p.clone(), vel, life, 4 + Math.random() * 5, 20 + Math.random() * 24, this.fireTex, true, 0xff9a32);
+      const vel = dir.multiplyScalar((8 + Math.random() * 55) * power);
+      const life = 0.45 + Math.random() * 1.1;
+      this.addParticle(
+        p.clone(),
+        vel,
+        life,
+        3 + Math.random() * 5,
+        12 + Math.random() * 26,
+        this.fireTex,
+        true,
+        i % 3 === 0 ? 0xffd36a : 0xff8a2e,
+      );
     }
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 16; i++) {
       const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.55, Math.random() - 0.5).normalize();
-      const vel = dir.multiplyScalar(5 + Math.random() * 18);
-      this.addParticle(p.clone(), vel, 1.4 + Math.random() * 1.4, 6 + Math.random() * 5, 30 + Math.random() * 26, this.smokeTex, false, 0x2a2c2d, 0.55);
+      const vel = dir.multiplyScalar(4 + Math.random() * 18);
+      const light = i % 2 === 0;
+      this.addParticle(
+        p.clone(),
+        vel,
+        1.6 + Math.random() * 1.5,
+        5 + Math.random() * 5,
+        24 + Math.random() * 28,
+        this.smokeTex,
+        false,
+        light ? 0x5a5e62 : 0x26282a,
+        light ? 0.3 : 0.5,
+      );
     }
     // Fast sparks / molten fragments.
     for (let i = 0; i < 16; i++) {
@@ -1982,7 +2141,7 @@ export class Game {
       );
     }
     // Expanding pressure ring, oriented to the camera by the sprite system.
-    this.addParticle(p.clone(), new THREE.Vector3(0, 0, 0), 0.42, 6, 68 * Math.max(0.7, power), this.ringTex, true, 0xffd8a8);
+    this.addParticle(p.clone(), new THREE.Vector3(0, 0, 0), 0.3, 4, 28 * Math.max(0.7, power), this.shockwaveTex, true, 0xffd8a8, 0.3);
     if (!secondary && power >= 0.7) {
       const now = performance.now();
       for (let i = 0; i < 2; i++) {
@@ -2311,19 +2470,50 @@ export class Game {
     opacity = 0.9,
   ) {
     if (this.particles.length > 620) return;
+    const map =
+      tex === this.smokeTex
+        ? this.smokeTextures[Math.floor(Math.random() * this.smokeTextures.length)]
+        : tex === this.fireTex
+          ? this.fireTextures[Math.floor(Math.random() * this.fireTextures.length)]
+          : tex;
+    const tint = new THREE.Color(color);
+    tint.multiplyScalar(additive ? 0.9 + Math.random() * 0.2 : 0.82 + Math.random() * 0.36);
     const mat = new THREE.SpriteMaterial({
-      map: tex,
-      color: new THREE.Color(color),
+      map,
+      color: tint,
       transparent: true,
       depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       opacity: 1,
+      rotation: Math.random() * Math.PI * 2,
     });
     const sprite = new THREE.Sprite(mat);
     sprite.position.copy(pos);
     sprite.scale.setScalar(s0);
     this.world.scene.add(sprite);
-    this.particles.push({ sprite, vel: vel.clone(), life, maxLife: life, size0: s0, size1: s1, opacity });
+    const sizeMid = Math.max(s0, s1);
+    const rise = additive
+      ? sizeMid < 4
+        ? 0.2 + Math.random() * 0.4
+        : 0.3 + Math.random() * 0.5
+      : 0.6 + Math.min(1.4, sizeMid * 0.035) + Math.random() * 0.7;
+    this.particles.push({
+      sprite,
+      vel: vel.clone(),
+      life,
+      maxLife: life,
+      size0: s0,
+      size1: s1,
+      opacity,
+      age: 0,
+      spin: (Math.random() - 0.5) * (additive ? 1.4 : 0.8),
+      phase: Math.random() * Math.PI * 2,
+      swirl: additive ? 0.3 : 1.1 + Math.random() * 1.8,
+      rise,
+      drag: additive ? 0.9 + Math.random() * 0.9 : 0.7 + Math.random() * 0.7,
+      gravity: additive && sizeMid < 4 ? 16 : 0,
+      additive,
+    });
   }
 
   private emitHoleSmoke(mesh: PlaneMesh, pos: Vec3, q: Quat, vel: Vec3, max = 3) {
@@ -2362,6 +2552,7 @@ export class Game {
         0.08 * Math.sin(now * 0.049 + phase * 2.1);
       sprite.scale.setScalar(base * flicker);
       const mat = sprite.material as THREE.SpriteMaterial;
+      mat.rotation = Math.sin(now * 0.003 + phase) * 0.12;
       mat.opacity = ((sprite.userData.baseOpacity as number) || 0.8) * (0.72 + flicker * 0.3);
     });
   }
@@ -2487,14 +2678,22 @@ export class Game {
     this.blastLight.intensity *= Math.exp(-dt * 7);
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
+      p.age += dt;
       p.life -= dt;
       const t = 1 - p.life / p.maxLife;
       p.sprite.position.addScaledVector(p.vel, dt);
-      p.vel.multiplyScalar(1 - dt * 1.6);
-      p.sprite.position.y += dt * (p.size1 > 20 ? 2 : 0);
-      const s = p.size0 + (p.size1 - p.size0) * t;
-      p.sprite.scale.setScalar(s);
-      p.sprite.material.opacity = clamp(1 - t, 0, 1) * p.opacity;
+      p.vel.multiplyScalar(Math.exp(-p.drag * dt));
+      p.vel.y -= p.gravity * dt;
+      p.sprite.position.y += p.rise * dt;
+      const swirl = Math.sin(p.age * 2.2 + p.phase) * p.swirl;
+      p.sprite.position.x += swirl * dt;
+      p.sprite.position.z += Math.cos(p.age * 1.7 + p.phase) * p.swirl * 0.7 * dt;
+      p.sprite.material.rotation += p.spin * dt;
+      const grow = p.size0 + (p.size1 - p.size0) * Math.pow(t, 0.65);
+      const flicker = 1 + Math.sin(p.age * 8 + p.phase) * 0.04;
+      p.sprite.scale.setScalar(grow * flicker);
+      const fade = p.additive ? Math.pow(1 - t, 1.6) : Math.min(1, t * 8) * Math.pow(1 - t, 1.25);
+      p.sprite.material.opacity = clamp(fade, 0, 1) * p.opacity;
       if (p.life <= 0) {
         this.world.scene.remove(p.sprite);
         p.sprite.material.dispose();

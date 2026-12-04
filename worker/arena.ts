@@ -39,11 +39,30 @@ import type { Profile, RosterEntry, SnapshotEntry } from '../shared/protocol';
 
 const TICK_MS = 50;
 const RESPAWN_MS = 4200;
-const MAX_PLAYERS = 12;
+const MAX_PLAYERS = 16;
 const WORLD_RADIUS = 6500;
-const BOT_NAMES = ['VULTURE', 'MAVERICK', 'ROOK', 'KESTREL', 'GHOST', 'COBRA', 'JACKAL', 'ONYX'];
+const BOT_NAMES = [
+  'VULTURE',
+  'MAVERICK',
+  'ROOK',
+  'KESTREL',
+  'GHOST',
+  'COBRA',
+  'JACKAL',
+  'ONYX',
+  'TALON',
+  'SHRIKE',
+  'WRAITH',
+  'VECTOR',
+  'RAVEN',
+  'FALCON',
+  'SPECTRE',
+  'NOMAD',
+  'BOLT',
+  'HORNET',
+];
 const BOT_PLANES = ['mustang', 'spitfire', 'zero', 'corsair', 'sabre'];
-const BATTLE_SIZE = 9;
+const BATTLE_SIZE = 12;
 const MISSILE_MIN_RANGE = 250;
 const MISSILE_MAX_RANGE = 1750;
 const MISSILE_BOOST = 3.6;
@@ -1043,7 +1062,7 @@ export class Arena {
 
   private balanceBots() {
     const humans = [...this.players.values()].filter((p) => !p.bot).length;
-    // Keep a full battle in the air: one human still gets eight wingmen and
+    // Keep a full battle in the air: one human still gets eleven wingmen and
     // opponents, and the bots leave as more humans join.
     const desired = clamp(BATTLE_SIZE - humans, 0, BATTLE_SIZE);
     const bots = [...this.players.values()].filter((p) => p.bot);

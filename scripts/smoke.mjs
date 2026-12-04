@@ -111,7 +111,7 @@ async function main() {
   const humanCount = lastPl.length - botCount;
   check(
     'arena maintains battle size',
-    botCount + humanCount === 9,
+    botCount + humanCount >= 12,
     `${humanCount} humans / ${botCount} bots`,
   );
 

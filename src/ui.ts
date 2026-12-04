@@ -94,6 +94,16 @@ export class UI {
   onResume: () => void = () => {};
   onPauseHangar: () => void = () => {};
   onResetProgress: () => void = () => {};
+  onTouchSteer: (x: number, y: number) => void = () => {};
+  onTouchSteerEnd: () => void = () => {};
+  onTouchFire: (down: boolean) => void = () => {};
+  onTouchMissile: () => void = () => {};
+  onTouchReload: () => void = () => {};
+  onTouchLook: (down: boolean) => void = () => {};
+  onTouchThrottle: (dir: number, down: boolean) => void = () => {};
+  onTouchPause: () => void = () => {};
+  onTouchScore: () => void = () => {};
+  private touchMode = false;
   private resetArmed = false;
   private resetTimer: number | undefined;
 
@@ -107,6 +117,10 @@ export class UI {
     this.mmCtx = this.minimap.getContext('2d')!;
     this.reticleCanvas = this.el['reticle'] as HTMLCanvasElement;
     this.preview = new HangarPreview(this.el['hangar-canvas'] as HTMLCanvasElement);
+    this.touchMode =
+      window.matchMedia('(pointer: coarse)').matches ||
+      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    if (this.touchMode) document.documentElement.classList.add('touch-ui');
 
     this.el['play-btn'].addEventListener('click', () => this.onPlay());
     this.el['hangar-btn'].addEventListener('click', () => this.showHangar(this.profile));
@@ -152,6 +166,8 @@ export class UI {
     this.el['name-input'].addEventListener('keydown', (e) => {
       if ((e as KeyboardEvent).key === 'Enter') this.onPlay();
     });
+    this.el['score-close'].addEventListener('click', () => this.onTouchScore());
+    this.bindTouchControls();
     this.applyScreen();
   }
 
@@ -191,6 +207,7 @@ export class UI {
       <div><kbd>C</kbd><span>look back</span></div>
       <div><kbd>ESC</kbd><span>pause</span></div>
     </div>
+    <div class="touch-hint">DRAG THE LEFT STICK TO STEER · FIRE SHOOTS · MSL LAUNCHES</div>
     <div class="foot">EVERY KILL EARNS <b>+300 XP</b> &amp; <b>+$220</b> · 8 AIRCRAFT · 30 LEVELS</div>
   </div>
 </div>
@@ -291,6 +308,24 @@ export class UI {
       <span class="mm-label" data-el="mm-label">TACTICAL</span>
     </div>
   </div>
+  <div class="mobile-controls" data-el="mobile-controls">
+    <div class="touch-stick" data-el="touch-stick" aria-label="Steering">
+      <div class="touch-knob" data-el="touch-knob"></div>
+    </div>
+    <div class="touch-actions">
+      <button class="touch-btn msl" data-el="touch-msl" aria-label="Launch missile">MSL</button>
+      <button class="touch-btn small" data-el="touch-reload" aria-label="Reload">R</button>
+      <button class="touch-btn small" data-el="touch-look" aria-label="Look back">C</button>
+      <button class="touch-btn small" data-el="touch-score" aria-label="Scoreboard">TAB</button>
+      <button class="touch-btn small" data-el="touch-pause" aria-label="Pause">II</button>
+      <button class="touch-btn small" data-el="touch-fullscreen" aria-label="Fullscreen">⛶</button>
+      <div class="touch-throttle">
+        <button class="touch-btn small" data-el="touch-thr-up" aria-label="Throttle up">▲</button>
+        <button class="touch-btn small" data-el="touch-thr-down" aria-label="Throttle down">▼</button>
+      </div>
+      <button class="touch-btn fire" data-el="touch-fire" aria-label="Fire">FIRE</button>
+    </div>
+  </div>
   <canvas class="reticle-canvas" data-el="reticle" aria-hidden="true"></canvas>
   <div class="crosshair" data-el="crosshair" id="crosshair">
     <svg viewBox="0 0 80 80" width="80" height="80">
@@ -325,6 +360,7 @@ export class UI {
   <h2>SCOREBOARD</h2>
   <p class="score-summary" data-el="score-summary"></p>
   <div class="score-table" data-el="score-rows"></div>
+  <button class="btn ghost small score-close" data-el="score-close" id="score-close">CLOSE</button>
 </div>
 
 <div class="screen overlay pause hidden" id="pause">
@@ -588,6 +624,7 @@ export class UI {
     const missilePanel = this.el['missile-panel'];
     const hasMissiles = (spec?.missiles ?? 0) > 0;
     missilePanel.classList.toggle('hidden', !hasMissiles);
+    this.el['touch-msl']?.classList.toggle('hidden', !hasMissiles);
     if (hasMissiles) {
       this.el['hud-missiles'].textContent = String(Math.max(0, f.missileAmmo));
       this.el['hud-lockbar'].style.width = `${Math.round(f.lockPct * 100)}%`;
@@ -1011,6 +1048,142 @@ export class UI {
       // Fall back to a manual copy box.
     }
     window.prompt('Copy this link', url);
+  }
+
+  private bindTouchControls() {
+    const stick = this.el['touch-stick'];
+    const knob = this.el['touch-knob'];
+    let stickId = -1;
+    let stickActive = false;
+    const moveStick = (e: PointerEvent) => {
+      const r = stick.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      let dx = e.clientX - cx;
+      let dy = e.clientY - cy;
+      const max = Math.max(28, r.width * 0.32);
+      const len = Math.hypot(dx, dy);
+      if (len > max) {
+        dx *= max / len;
+        dy *= max / len;
+      }
+      knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      this.onTouchSteer(dx / max, -dy / max);
+    };
+    const endStick = () => {
+      if (!stickActive) return;
+      stickActive = false;
+      stickId = -1;
+      knob.style.transform = 'translate(0, 0)';
+      this.onTouchSteerEnd();
+    };
+    stick.addEventListener('pointerdown', (e) => {
+      stickActive = true;
+      stickId = e.pointerId;
+      try {
+        stick.setPointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
+      }
+      moveStick(e);
+      e.preventDefault();
+    });
+    stick.addEventListener('pointermove', (e) => {
+      if (!stickActive || e.pointerId !== stickId) return;
+      moveStick(e);
+      e.preventDefault();
+    });
+    stick.addEventListener('pointerup', (e) => {
+      if (e.pointerId === stickId) endStick();
+    });
+    stick.addEventListener('pointercancel', endStick);
+    stick.addEventListener('lostpointercapture', endStick);
+
+    const hold = (el: HTMLElement, down: () => void, up: () => void) => {
+      let pointerId = -1;
+      const start = (e: PointerEvent) => {
+        pointerId = e.pointerId;
+        try {
+          el.setPointerCapture(e.pointerId);
+        } catch {
+          /* ignore */
+        }
+        el.classList.add('active');
+        down();
+        e.preventDefault();
+      };
+      const end = (e: PointerEvent) => {
+        if (pointerId !== -1 && e.pointerId !== pointerId) return;
+        pointerId = -1;
+        el.classList.remove('active');
+        up();
+      };
+      el.addEventListener('pointerdown', start);
+      el.addEventListener('pointerup', end);
+      el.addEventListener('pointercancel', end);
+      el.addEventListener('lostpointercapture', end);
+    };
+
+    const tap = (el: HTMLElement, action: () => void) => {
+      el.addEventListener('pointerdown', (e) => {
+        el.classList.add('active');
+        action();
+        window.setTimeout(() => el.classList.remove('active'), 130);
+        e.preventDefault();
+      });
+    };
+
+    hold(
+      this.el['touch-fire'],
+      () => this.onTouchFire(true),
+      () => this.onTouchFire(false),
+    );
+    hold(
+      this.el['touch-look'],
+      () => this.onTouchLook(true),
+      () => this.onTouchLook(false),
+    );
+    hold(
+      this.el['touch-thr-up'],
+      () => this.onTouchThrottle(1, true),
+      () => this.onTouchThrottle(1, false),
+    );
+    hold(
+      this.el['touch-thr-down'],
+      () => this.onTouchThrottle(-1, true),
+      () => this.onTouchThrottle(-1, false),
+    );
+    tap(this.el['touch-msl'], () => this.onTouchMissile());
+    tap(this.el['touch-reload'], () => this.onTouchReload());
+    tap(this.el['touch-pause'], () => this.onTouchPause());
+    tap(this.el['touch-score'], () => this.onTouchScore());
+
+    const fullscreen = this.el['touch-fullscreen'];
+    fullscreen.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      fullscreen.classList.add('active');
+      window.setTimeout(() => fullscreen.classList.remove('active'), 130);
+      const root = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void>;
+      };
+      if (document.fullscreenElement) {
+        const exit = document.exitFullscreen;
+        if (exit) void exit.call(document).catch(() => {});
+      } else if (root.requestFullscreen) {
+        void root.requestFullscreen().catch(() => {});
+      } else if (root.webkitRequestFullscreen) {
+        void root.webkitRequestFullscreen().catch(() => {});
+      }
+    });
+
+    window.addEventListener('blur', () => {
+      for (const el of this.root.querySelectorAll<HTMLElement>('.touch-btn.active')) el.classList.remove('active');
+      this.onTouchSteerEnd();
+      this.onTouchFire(false);
+      this.onTouchLook(false);
+      this.onTouchThrottle(1, false);
+      this.onTouchThrottle(-1, false);
+    });
   }
 
   focusName() {

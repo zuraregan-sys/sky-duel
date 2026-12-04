@@ -97,8 +97,8 @@ Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owne
 
 ## Combat
 
-- WebSocket free-for-all on a Cloudflare Durable Object, 12 pilot slots, server-side hit validation and cockpit/pilot checks.
-- **A full nine-aircraft battle:** bots fill every open slot, so a solo pilot faces eight AI opponents while two or three humans still share the sky with six or seven bots. They pick targets independently, penalise crowded targets and frequently fight each other, so the player is no longer the permanent 2v1 focus.
+- WebSocket free-for-all on a Cloudflare Durable Object, 16 pilot slots, server-side hit validation and cockpit/pilot checks.
+- **A full twelve-aircraft battle:** bots fill every open slot, so a solo pilot faces eleven AI opponents while two or three humans still share the sky with nine or ten bots. They pick targets independently, penalise crowded targets and frequently fight each other, so the player is no longer the permanent 2v1 focus.
 - **Readable, imperfect AI:** each bot has its own aggression, human-hunting preference, speed bias and reaction error. They extend straight and level in unpredictable windows, break or run when someone is on their six, and make delayed turn corrections. That creates real rear-aspect windows for heat-seekers instead of an endlessly perfect turn fight.
 - Kill feed, scoreboard (`TAB`), assists, hit markers, tactical minimap, damage vignette and respawn flow.
 - **Armament counts matter visually and acoustically:** each airframe fires the correct salvo size (Mustang and Corsair 6 x .50 cal, Spitfire 2 x 20 mm + 4 x .303, Zero 4 guns, MiG-15 3 cannon, Phantom/Raptor single Vulcan) at its own rate. Four recorded weapon families - light revolver crack, medium AK report, heavy sniper boom and punchy automatic rifle - are layered with per-aircraft pitch, filtering, low-end body, tracer colour and muzzle-flash tint. A MiG-15's slow 37 mm thump is unmistakable from a Raptor's fast Vulcan buzz. Muzzle flashes and tracers spawn from each barrel without multiplying damage.
@@ -130,10 +130,14 @@ The land layout is shared between renderer and server: islands have solid collis
 | `F` | Launch guided missile (Phantom / Raptor) |
 | `R` | Reload |
 | `TAB` | Scoreboard |
-| `H` | Hangar any time / launch from hangar |
+| `H` | Hangar / forfeit in combat |
 | `C` | Look back |
 | `M` | Mute |
 | `Esc` | Pause / close overlays |
+
+### Mobile
+
+On touch devices the HUD switches to a landscape layout with a left virtual stick, a large **FIRE** button, **MSL**, reload, look-back, scoreboard, pause, throttle and fullscreen buttons. Drag the stick to steer, hold fire to shoot, and tap the screen-side buttons for the rest. The game renders at a reduced pixel ratio and shadow-map size on touch hardware, and asks the player to rotate to landscape. A fullscreen button is provided for browsers that support it.
 
 ## Stack
 

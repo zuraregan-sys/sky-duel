@@ -366,6 +366,9 @@ export class Game {
   private mouseScreen = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
   private aim: Vec3 = [0, 0, -1];
   private showScore = false;
+  private touchMode = false;
+  private maxParticles = 620;
+  private maxBullets = 240;
 
   // rendering
   private ownMesh: PlaneMesh | null = null;
@@ -438,6 +441,11 @@ export class Game {
   private connectingTimer = 0;
 
   constructor() {
+    this.touchMode =
+      window.matchMedia('(pointer: coarse)').matches ||
+      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    this.maxParticles = this.touchMode ? 320 : 620;
+    this.maxBullets = this.touchMode ? 180 : 240;
     const canvas = document.getElementById('scene') as HTMLCanvasElement;
     this.world = new World(canvas);
     this.ui = new UI(document.getElementById('ui')!);
@@ -540,6 +548,50 @@ export class Game {
       this.sound.setMuted(next);
       this.ui.setMuted(next);
     };
+    this.ui.onTouchSteer = (x, y) => {
+      if (this.mode !== 'playing' || this.paused) return;
+      const nx = clamp(x, -1, 1);
+      const ny = clamp(y, -1, 1);
+      this.mouse.set(nx * 0.95, ny * 0.95);
+      this.mousePrev.copy(this.mouse);
+      this.mouseScreen.x = (nx * 0.5 + 0.5) * window.innerWidth;
+      this.mouseScreen.y = (0.5 - ny * 0.5) * window.innerHeight;
+    };
+    this.ui.onTouchSteerEnd = () => {
+      this.mouse.set(0, 0);
+      this.mousePrev.set(0, 0);
+      this.mouseLean = 0;
+      this.mouseScreen.x = window.innerWidth / 2;
+      this.mouseScreen.y = window.innerHeight / 2;
+    };
+    this.ui.onTouchFire = (down) => {
+      if (this.mode !== 'playing' || this.paused) {
+        this.firing = false;
+        return;
+      }
+      this.firing = down;
+      if (down) this.sound.init();
+    };
+    this.ui.onTouchMissile = () => this.fireMissile();
+    this.ui.onTouchReload = () => {
+      if (this.mode === 'playing') this.startReload(performance.now());
+    };
+    this.ui.onTouchLook = (down) => {
+      if (down) this.keys.add('KeyC');
+      else this.keys.delete('KeyC');
+    };
+    this.ui.onTouchThrottle = (dir, down) => {
+      const key = dir > 0 ? 'KeyW' : 'KeyS';
+      if (down) this.keys.add(key);
+      else this.keys.delete(key);
+    };
+    this.ui.onTouchPause = () => {
+      if (this.mode === 'playing' || this.mode === 'dead') this.setPaused(!this.paused);
+    };
+    this.ui.onTouchScore = () => {
+      this.showScore = !this.showScore;
+      this.ui.showScore(this.showScore, this.ui.getRoster(), this.myId);
+    };
   }
 
   private setupNet() {
@@ -618,11 +670,7 @@ export class Game {
         return;
       }
       if (e.code === 'KeyF' && this.mode === 'playing' && !this.paused) {
-        if (this.lockState.ready && this.lockState.ammo > 0 && this.lockState.target) {
-          this.net.send({ t: 'missile', target: this.lockState.target });
-        } else {
-          this.ui.toast('NO MISSILE LOCK', this.lockState.reason || 'Hold a target in the seeker cone.', 'bad');
-        }
+        this.fireMissile();
         return;
       }
       if (e.code === 'KeyR' && this.mode === 'playing') {
@@ -644,24 +692,36 @@ export class Game {
       this.ui.showScore(false, [], this.myId);
     });
     window.addEventListener('mousemove', (e) => {
+      if (this.touchMode) return;
       this.mouseScreen.x = e.clientX;
       this.mouseScreen.y = e.clientY;
       this.mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
       this.mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
     });
     window.addEventListener('mousedown', (e) => {
+      if (this.touchMode) return;
       if (e.button !== 0) return;
       if (this.paused) return;
       const el = e.target as HTMLElement | null;
-      if (el?.closest && el.closest('button, input, .screen.hangar, .pause')) return;
+      if (el?.closest && el.closest('button, input, .screen.hangar, .pause, .mobile-controls')) return;
       if (this.mode !== 'playing') return;
       this.firing = true;
       this.sound.init();
     });
     window.addEventListener('mouseup', (e) => {
+      if (this.touchMode) return;
       if (e.button === 0) this.firing = false;
     });
     window.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  private fireMissile() {
+    if (this.mode !== 'playing' || this.paused) return;
+    if (this.lockState.ready && this.lockState.ammo > 0 && this.lockState.target) {
+      this.net.send({ t: 'missile', target: this.lockState.target });
+    } else {
+      this.ui.toast('NO MISSILE LOCK', this.lockState.reason || 'Hold a target in the seeker cone.', 'bad');
+    }
   }
 
   // ------------------------------------------------------------------ flow
@@ -700,7 +760,12 @@ export class Game {
         this.ui.clearKillfeed();
         this.mode = 'playing';
         this.sound.init();
-        this.ui.toast('WELCOME TO THE ARENA', 'Kill for XP and credits. Press TAB for the scoreboard.');
+        this.ui.toast(
+          'WELCOME TO THE ARENA',
+          this.touchMode
+            ? 'Drag the left stick to steer. Hold FIRE to shoot and tap MSL to launch.'
+            : 'Kill for XP and credits. Press TAB for the scoreboard.',
+        );
         break;
       }
       case 'spawn':
@@ -1745,7 +1810,7 @@ export class Game {
   }
 
   private spawnBulletMesh(pos: THREE.Vector3, vel: THREE.Vector3, weapon: WeaponProfile, mine: boolean, dmg: number) {
-    if (this.bullets.length > 240) return;
+    if (this.bullets.length > this.maxBullets) return;
     const set = this.tracerFor(weapon.tracer);
     const mesh = new THREE.Mesh(this.bulletGeo, set.mesh);
     const glow = new THREE.Mesh(this.bulletGlowGeo, set.glow);
@@ -2469,7 +2534,7 @@ export class Game {
     color: THREE.ColorRepresentation = 0xffffff,
     opacity = 0.9,
   ) {
-    if (this.particles.length > 620) return;
+    if (this.particles.length > this.maxParticles) return;
     const map =
       tex === this.smokeTex
         ? this.smokeTextures[Math.floor(Math.random() * this.smokeTextures.length)]

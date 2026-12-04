@@ -162,12 +162,15 @@ export class World {
   time = 0;
 
   constructor(canvas: HTMLCanvasElement) {
+    const touch =
+      window.matchMedia('(pointer: coarse)').matches ||
+      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, touch ? 1.25 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -197,7 +200,7 @@ export class World {
     this.sun = new THREE.DirectionalLight(0xfff1d6, 2.95);
     this.sun.position.set(700, 900, 400);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(touch ? 1024 : 2048, touch ? 1024 : 2048);
     this.sun.shadow.camera.near = 10;
     this.sun.shadow.camera.far = 2600;
     this.sun.shadow.camera.left = -95;

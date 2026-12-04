@@ -993,11 +993,15 @@ export class UI {
   private async shareGame() {
     const url = 'https://sky.zuraregan.workers.dev/';
     const text = 'ACEWAKE — free browser aerial combat. Fly WWII fighters and modern jets, dodge missiles and climb the ranks.';
-    try {
-      if (navigator.share) {
+    if (navigator.share) {
+      try {
         await navigator.share({ title: 'ACEWAKE', text, url });
-        return;
+      } catch {
+        // Native share cancelled or unavailable; do not double-prompt.
       }
+      return;
+    }
+    try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(`${text}\n${url}`);
         this.toast('LINK COPIED', 'Send it to a wingman.', 'good');

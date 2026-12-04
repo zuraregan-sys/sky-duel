@@ -29,6 +29,11 @@ export interface PlaneSpec {
   turn: number;
   hp: number;
   dmg: number;
+  /** Number of guided missiles carried. */
+  missiles: number;
+  /** All-aspect seeker; false means rear-aspect only. */
+  allAspectMissiles: boolean;
+  missileLabel: string;
   /** Shots per second. */
   fireRate: number;
   /** Trigger pulls (salvos) carried before reloading. */
@@ -62,6 +67,9 @@ export const PLANES: PlaneSpec[] = [
     dmg: 9.5,
     fireRate: 6,
     ammo: 90,
+    missiles: 0,
+    allAspectMissiles: false,
+    missileLabel: '',
     guns: 6,
     gunLabel: '6 x .50 CAL',
     bulletSpeed: 430,
@@ -86,6 +94,9 @@ export const PLANES: PlaneSpec[] = [
     dmg: 9.8,
     fireRate: 6.2,
     ammo: 78,
+    missiles: 0,
+    allAspectMissiles: false,
+    missileLabel: '',
     guns: 6,
     gunLabel: '2 x 20MM + 4 x .303',
     bulletSpeed: 440,
@@ -110,6 +121,9 @@ export const PLANES: PlaneSpec[] = [
     dmg: 10.2,
     fireRate: 6.4,
     ammo: 72,
+    missiles: 0,
+    allAspectMissiles: false,
+    missileLabel: '',
     guns: 4,
     gunLabel: '2 x 20MM + 2 x 7.7MM',
     bulletSpeed: 450,
@@ -134,6 +148,9 @@ export const PLANES: PlaneSpec[] = [
     dmg: 10.8,
     fireRate: 6.6,
     ammo: 92,
+    missiles: 0,
+    allAspectMissiles: false,
+    missileLabel: '',
     guns: 6,
     gunLabel: '6 x .50 CAL',
     bulletSpeed: 460,
@@ -158,6 +175,9 @@ export const PLANES: PlaneSpec[] = [
     dmg: 11.4,
     fireRate: 6.9,
     ammo: 96,
+    missiles: 0,
+    allAspectMissiles: false,
+    missileLabel: '',
     guns: 6,
     gunLabel: '6 x .50 CAL',
     bulletSpeed: 480,
@@ -182,6 +202,9 @@ export const PLANES: PlaneSpec[] = [
     dmg: 12,
     fireRate: 7.1,
     ammo: 80,
+    missiles: 0,
+    allAspectMissiles: false,
+    missileLabel: '',
     guns: 3,
     gunLabel: '1 x 37MM + 2 x 23MM',
     bulletSpeed: 495,
@@ -206,6 +229,9 @@ export const PLANES: PlaneSpec[] = [
     dmg: 12.6,
     fireRate: 7.3,
     ammo: 76,
+    missiles: 2,
+    allAspectMissiles: false,
+    missileLabel: '2 x AIM-9 SIDEWINDER',
     guns: 1,
     gunLabel: '1 x 20MM VULCAN',
     bulletSpeed: 510,
@@ -230,6 +256,9 @@ export const PLANES: PlaneSpec[] = [
     dmg: 13.2,
     fireRate: 7.5,
     ammo: 80,
+    missiles: 2,
+    allAspectMissiles: true,
+    missileLabel: '2 x AIM-9X SIDEWINDER',
     guns: 1,
     gunLabel: '1 x 20MM VULCAN',
     bulletSpeed: 525,

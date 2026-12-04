@@ -1313,6 +1313,60 @@ kbd {
   color: rgba(170, 205, 225, 0.42);
 }
 
+.missile-panel {
+  width: 205px;
+  padding: 8px 12px 9px;
+  border-left: 2px solid var(--hud-accent, var(--cyan));
+  background: linear-gradient(135deg, rgba(8, 24, 33, 0.86), rgba(3, 10, 15, 0.76));
+}
+
+.msl-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  color: var(--hud-accent, var(--cyan));
+}
+
+.msl-head b {
+  font-size: 14px;
+  color: #eaf9ff;
+}
+
+.msl-lockbar {
+  height: 4px;
+  margin: 5px 0 4px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.msl-lockbar i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--hud-accent, var(--cyan));
+  transition: width 0.08s linear;
+}
+
+.msl-lockbar i.ready {
+  background: var(--red);
+  box-shadow: 0 0 10px var(--red);
+}
+
+.msl-status {
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.1em;
+  color: rgba(180, 215, 235, 0.6);
+}
+
+.msl-status.ready {
+  color: #ff8a70;
+  animation: blink 0.6s infinite;
+}
+
 .hud-jet .speedo {
   border-left-color: var(--hud-accent, var(--cyan));
   background:

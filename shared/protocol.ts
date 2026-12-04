@@ -37,6 +37,9 @@ export type ServerMsg =
   | { t: 'roster'; players: RosterEntry[] }
   | SnapshotMsg
   | { t: 'shot'; id: string; p: Vec3; d: Vec3; s: number; n?: number }
+  | { t: 'lock'; target: string | null; pct: number; ready: boolean; ammo: number; reason?: string }
+  | { t: 'msl'; id: string; o: string; target: string; p: Vec3; d: Vec3; s: number; burn: number; seeker: boolean }
+  | { t: 'mslend'; id: string; p: Vec3; hit: string | null; water?: boolean }
   | { t: 'dmg'; id: string; hp: number; by: string | null; zone: HitZone; p: Vec3 }
   | { t: 'sys'; id: string; sys: Systems }
   | { t: 'kill'; killer: string | null; victim: string; killerName: string; victimName: string; victimPlane: string; pos: Vec3; reason: string; zone?: HitZone }
@@ -49,9 +52,10 @@ export type ServerMsg =
 
 export type ClientMsg =
   | { t: 'hello'; id: string; name: string; plane: string }
-  | { t: 'state'; p: Vec3; q: Quat; s: number; th: number }
+  | { t: 'state'; p: Vec3; q: Quat; s: number; th: number; g?: number }
   | { t: 'shot'; p: Vec3; d: Vec3; n?: number }
   | { t: 'hit'; target: string; dmg: number; local: Vec3 }
+  | { t: 'lock'; target: string }
   | { t: 'missile'; target: string }
   | { t: 'crash'; terrain?: boolean }
   | { t: 'respawn' }

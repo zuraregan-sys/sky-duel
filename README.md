@@ -45,6 +45,17 @@ The HUD **SYSTEMS** panel tracks ENG / WING / TAIL damage. Every impact punches 
 
 ![Battle damage](docs/damage.jpg)
 
+## Guided missiles
+
+Only the F-4 Phantom and F-22 Raptor carry two guided missiles. Lock and launch are deliberately restricted:
+
+- The target must be held inside the seeker cone and within 140–1,750 m.
+- The Phantom's AIM-9 is **rear-aspect only**; the Raptor's AIM-9X is all-aspect but needs a long 3.2 s lock from the front.
+- Rear-aspect locks are faster than front-aspect locks.
+- Firing below 250 m launches an unarmed dud; pulling more than 7.5 G tears the missile off the rail.
+- Missiles boost for 3.6 s, then coast and bleed energy in hard turns. Beaming makes them stall; proportional lead pursuit means they can be dragged into mountains.
+- The HUD missile panel shows remaining rounds, lock progress, lock state and the `F` prompt.
+
 ## Radar
 
 The north-up tactical radar shows more than bearing:
@@ -111,6 +122,7 @@ The land layout is shared between renderer and server: islands have solid collis
 | `W` / `S` | Throttle up / down |
 | `A` / `D` | Roll / break-turn dodge |
 | Left mouse / `Space` | Cannons |
+| `F` | Launch guided missile (Phantom / Raptor) |
 | `R` | Reload |
 | `TAB` | Scoreboard |
 | `H` | Hangar any time / launch from hangar |

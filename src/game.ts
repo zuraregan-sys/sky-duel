@@ -111,6 +111,17 @@ interface PendingBlast {
   power: number;
 }
 
+interface MissileVisual {
+  id: string;
+  group: THREE.Group;
+  flame: THREE.Mesh;
+  pos: THREE.Vector3;
+  dir: THREE.Vector3;
+  speed: number;
+  burn: number;
+  lastTrail: number;
+}
+
 interface Particle {
   sprite: THREE.Sprite;
   vel: THREE.Vector3;
@@ -239,6 +250,10 @@ export class Game {
   private wrecks: Wreck[] = [];
   private ripples: Ripple[] = [];
   private pendingBlasts: PendingBlast[] = [];
+  private missileVisuals = new Map<string, MissileVisual>();
+  private lockState = { target: '', pct: 0, ready: false, ammo: 0, reason: '' };
+  private lastLockRequest = 0;
+  private lastLockTarget = '';
   private bulletGeo = new THREE.BoxGeometry(0.26, 0.26, 9);
   private bulletGlowGeo = new THREE.BoxGeometry(0.72, 0.72, 19);
   private tracerOwn = new THREE.MeshBasicMaterial({ color: 0x9ff4ff, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.95 });
@@ -469,6 +484,14 @@ export class Game {
         this.play();
         return;
       }
+      if (e.code === 'KeyF' && this.mode === 'playing' && !this.paused) {
+        if (this.lockState.ready && this.lockState.ammo > 0 && this.lockState.target) {
+          this.net.send({ t: 'missile', target: this.lockState.target });
+        } else {
+          this.ui.toast('NO MISSILE LOCK', this.lockState.reason || 'Hold a target in the seeker cone.', 'bad');
+        }
+        return;
+      }
       if (e.code === 'KeyR' && this.mode === 'playing') {
         this.startReload(performance.now());
       }
@@ -566,6 +589,19 @@ export class Game {
         break;
       case 'shot':
         this.onEnemyShot(m.id, m.p, m.d, m.s, m.n ?? 1);
+        break;
+      case 'lock':
+        this.lockState.target = m.target || '';
+        this.lockState.pct = m.pct;
+        this.lockState.ready = m.ready;
+        this.lockState.ammo = m.ammo;
+        this.lockState.reason = m.reason || '';
+        break;
+      case 'msl':
+        this.onMissileUpdate(m);
+        break;
+      case 'mslend':
+        this.onMissileEnd(m);
         break;
       case 'dmg':
         if (m.id === this.myId) {
@@ -691,6 +727,8 @@ export class Game {
     this.alive = true;
     this.maxAmmo = spec.ammo;
     this.ammo = this.maxAmmo;
+    this.lockState = { target: '', pct: 0, ready: false, ammo: spec.missiles, reason: '' };
+    this.lastLockTarget = '';
     this.reloading = false;
     this.nextShot = 0;
     this.shake = 0;
@@ -740,6 +778,8 @@ export class Game {
     this.aim = qForward(this.q);
     this.maxAmmo = planeOf(this.myPlane).ammo;
     this.ammo = this.maxAmmo;
+    this.lockState = { target: '', pct: 0, ready: false, ammo: planeOf(this.myPlane).missiles, reason: '' };
+    this.lastLockTarget = '';
     this.reloading = false;
     this.crashAt = 0;
     this.systems = emptySystems();
@@ -1015,7 +1055,7 @@ export class Game {
         youKilled ? 'you' : youDied ? 'death' : 'normal',
       );
     } else {
-      const how = m.reason === 'terrain' ? 'CRASHED' : 'SPLASHED';
+      const how = m.reason === 'terrain' ? 'CRASHED' : m.reason === 'missile' ? 'MISSILE' : 'SPLASHED';
       this.ui.killfeed(`${feedName(m.victimName, m.victim === this.myId)} <span class="kf-icon">⌁</span> <span class="kf-sys">${how}</span>`, m.victim === this.myId ? 'death' : 'normal');
     }
     const victim = this.remotes.get(m.victim);
@@ -1072,9 +1112,11 @@ export class Game {
               ? 'TERRAIN IMPACT'
               : m.reason === 'wing'
                 ? 'WING SHEARED OFF'
-                : m.zone && m.zone !== 'fuselage'
-                  ? `${systemsLabel(m.zone).toUpperCase()} DAMAGE`
-                  : 'AIRFRAME DESTROYED';
+                : m.reason === 'missile'
+                  ? 'MISSILE IMPACT'
+                  : m.zone && m.zone !== 'fuselage'
+                    ? `${systemsLabel(m.zone).toUpperCase()} DAMAGE`
+                    : 'AIRFRAME DESTROYED';
       this.die(m.killerName || 'THE SEA', m.reason, detail);
     }
   }
@@ -1093,6 +1135,103 @@ export class Game {
     }
     const { pan, dist: shotDist } = this.soundPos(p);
     if (shotDist < 1400) this.sound.gun(false, pan, shotDist);
+  }
+
+  private createMissileVisual(m: Extract<ServerMsg, { t: 'msl' }>): MissileVisual {
+    const group = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xe4edf2, metalness: 0.55, roughness: 0.34 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x222a30, metalness: 0.4, roughness: 0.55 });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.8, 10), bodyMat);
+    body.rotation.x = Math.PI / 2;
+    group.add(body);
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.48, 10), bodyMat);
+    nose.rotation.x = -Math.PI / 2;
+    nose.position.z = -1.04;
+    group.add(nose);
+    for (const side of [-1, 1]) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.03, 0.38), darkMat);
+      fin.position.set(side * 0.22, 0, 0.78);
+      group.add(fin);
+      const canard = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.03, 0.22), darkMat);
+      canard.position.set(side * 0.18, 0, -0.75);
+      group.add(canard);
+    }
+    const flame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.19, 2.0, 10, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xffc46b, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    flame.rotation.x = Math.PI / 2;
+    flame.position.z = 1.5;
+    group.add(flame);
+    const pos = new THREE.Vector3(m.p[0], m.p[1], m.p[2]);
+    const dir = new THREE.Vector3(m.d[0], m.d[1], m.d[2]).normalize();
+    group.position.copy(pos);
+    group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
+    this.world.scene.add(group);
+    const visual: MissileVisual = {
+      id: m.id,
+      group,
+      flame,
+      pos,
+      dir,
+      speed: m.s,
+      burn: m.burn,
+      lastTrail: 0,
+    };
+    this.missileVisuals.set(m.id, visual);
+    return visual;
+  }
+
+  private onMissileUpdate(m: Extract<ServerMsg, { t: 'msl' }>) {
+    let visual = this.missileVisuals.get(m.id);
+    if (!visual) visual = this.createMissileVisual(m);
+    visual.pos.set(m.p[0], m.p[1], m.p[2]);
+    visual.dir.set(m.d[0], m.d[1], m.d[2]).normalize();
+    visual.speed = m.s;
+    visual.burn = m.burn;
+    visual.group.position.copy(visual.pos);
+    visual.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), visual.dir);
+    const flameMat = visual.flame.material as THREE.MeshBasicMaterial;
+    const boost = m.burn > 0 ? 1 : 0.25;
+    flameMat.opacity = 0.25 + boost * 0.5;
+    visual.flame.scale.set(1, 1, 0.5 + boost * (0.6 + m.s / 900));
+    const now = performance.now();
+    if (now - visual.lastTrail > 65) {
+      visual.lastTrail = now;
+      this.addParticle(
+        visual.pos.clone(),
+        new THREE.Vector3(0, 1.2, 0),
+        0.8 + Math.random() * 0.5,
+        0.4,
+        4 + Math.random() * 2,
+        this.smokeTex,
+        false,
+        0x55595d,
+        0.38,
+      );
+    }
+  }
+
+  private onMissileEnd(m: Extract<ServerMsg, { t: 'mslend' }>) {
+    const visual = this.missileVisuals.get(m.id);
+    if (visual) {
+      this.world.scene.remove(visual.group);
+      visual.group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        mesh.geometry?.dispose();
+      });
+      this.missileVisuals.delete(m.id);
+    }
+    if (m.water) {
+      this.splash(m.p, 0.8);
+    } else {
+      this.explode(m.p, 0.75);
+    }
+    const { pan, dist: blastDist } = this.soundPos(m.p);
+    if (blastDist < 1200) {
+      if (m.water) this.sound.splash(0.8, pan, blastDist);
+      else this.sound.explosion(0.7, pan, blastDist);
+    }
   }
 
   // ------------------------------------------------------------------ simulation
@@ -1275,7 +1414,7 @@ export class Game {
 
     if (now - this.lastStateSent >= 50) {
       this.lastStateSent = now;
-      this.net.send({ t: 'state', p: this.pos, q: this.q, s: this.speed, th: this.throttle });
+      this.net.send({ t: 'state', p: this.pos, q: this.q, s: this.speed, th: this.throttle, g: this.gForce });
     }
   }
 
@@ -2204,6 +2343,12 @@ export class Game {
       energy: this.pos[1] + (this.speed * this.speed) / (2 * 9.81),
       stallMargin: (this.speed - stallSpeed) * 3.6,
       target,
+      missiles: spec.missiles,
+      missileAmmo: this.lockState.ammo,
+      lockPct: this.lockState.pct,
+      lockReady: this.lockState.ready,
+      lockName: this.remotes.get(this.lockState.target)?.name || '',
+      lockReason: this.lockState.reason,
     });
     this.ui.setPing(this.ping);
     if (this.mode === 'dead') {
@@ -2273,6 +2418,15 @@ export class Game {
       if (now - this.lastPing > 2000) {
         this.lastPing = now;
         this.net.send({ t: 'ping', ts: now });
+      }
+      const mslSpec = planeOf(this.myPlane);
+      if (mslSpec.missiles > 0 && !this.paused && now - this.lastLockRequest > 300) {
+        const target = this.reticleTargetId;
+        if (target !== this.lastLockTarget || target) {
+          this.lastLockRequest = now;
+          this.lastLockTarget = target;
+          this.net.send({ t: 'lock', target });
+        }
       }
     } else if (this.mode === 'hangar') {
       const myKind = planeOf(this.myPlane).model.kind;

@@ -43,6 +43,11 @@ const MAX_PLAYERS = 12;
 const WORLD_RADIUS = 6500;
 const BOT_NAMES = ['VULTURE', 'MAVERICK', 'ROOK', 'KESTREL', 'GHOST', 'COBRA', 'JACKAL', 'ONYX'];
 const BOT_PLANES = ['mustang', 'spitfire', 'zero', 'corsair', 'sabre'];
+const MISSILE_MIN_RANGE = 250;
+const MISSILE_MAX_RANGE = 1750;
+const MISSILE_BOOST = 3.6;
+const MISSILE_MAX_G = 7.5;
+const MISSILE_DAMAGE = 78;
 
 interface BotState {
   dir: Vec3;
@@ -55,6 +60,18 @@ interface BotState {
   aimErrorAt: number;
   breakUntil: number;
   breakDir: Vec3;
+}
+
+interface Missile {
+  id: string;
+  ownerId: string;
+  targetId: string;
+  pos: Vec3;
+  dir: Vec3;
+  speed: number;
+  burn: number;
+  age: number;
+  seeker: boolean;
 }
 
 interface Player {
@@ -80,6 +97,14 @@ interface Player {
   lastHit: Map<string, number>;
   dmgBy: Map<string, number>;
   systems: Systems;
+  missilesLeft: number;
+  lockTarget: string;
+  lockSince: number;
+  lastLockSent: number;
+  lockReason: string;
+  lockReady: boolean;
+  gLoad: number;
+  lastMissileAt: number;
   botState?: BotState;
 }
 
@@ -106,6 +131,8 @@ export class Arena {
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastTick = 0;
   private botSeed = 0;
+  private missileSeed = 0;
+  private missiles = new Map<string, Missile>();
 
   constructor(ctx: any, env: any) {
     this.ctx = ctx;
@@ -284,6 +311,12 @@ export class Arena {
       case 'shot':
         this.onShot(ws, m);
         break;
+      case 'lock':
+        this.onLockRequest(ws, m);
+        break;
+      case 'missile':
+        this.onMissile(ws, m);
+        break;
       case 'hit':
         this.onHit(ws, m);
         break;
@@ -364,6 +397,14 @@ export class Arena {
       lastHit: new Map(),
       dmgBy: new Map(),
       systems: emptySystems(),
+      missilesLeft: 0,
+      lockTarget: '',
+      lockSince: 0,
+      lastLockSent: 0,
+      lockReason: '',
+      lockReady: false,
+      gLoad: 0,
+      lastMissileAt: 0,
     };
     this.spawn(p, now);
     this.players.set(id, p);
@@ -411,6 +452,7 @@ export class Arena {
     }
     p.speed = clamp(Number(m.s) || 0, 0, planeOf(p.plane).speed * 1.6);
     p.throttle = clamp(Number(m.th) || 0, 0, 1);
+    p.gLoad = clamp(Number(m.g) || 0, 0, 20);
   }
 
   private onShot(ws: WebSocket, m: any) {
@@ -424,6 +466,210 @@ export class Arena {
     const dir: Vec3 = norm([Number(m.d?.[0]) || 0, Number(m.d?.[1]) || 0, Number(m.d?.[2]) || -1]);
     const n = clamp(Math.round(Number(m.n) || 1), 1, 6);
     this.broadcast({ t: 'shot', id: p.id, p: pos, d: dir, s: p.speed, n }, ws);
+  }
+
+  private lockCheck(p: Player, target: Player, now: number) {
+    const spec = planeOf(p.plane);
+    if (spec.missiles <= 0) return { ok: false, reason: 'NO MISSILES', lockTime: 0, d: 0 };
+    const to = norm(sub(target.pos, p.pos));
+    const d = dist(target.pos, p.pos);
+    if (dot(qForward(p.q), to) < 0.55) return { ok: false, reason: 'TARGET OUT OF SEEKER CONE', lockTime: 0, d };
+    if (d < 140 || d > MISSILE_MAX_RANGE) return { ok: false, reason: 'OUT OF LOCK RANGE', lockTime: 0, d };
+    const rear = dot(qForward(target.q), to) > 0.15;
+    if (!spec.allAspectMissiles && !rear) return { ok: false, reason: 'REAR ASPECT ONLY', lockTime: 0, d };
+    const lockTime = rear ? 1.2 : spec.allAspectMissiles ? 3.2 : 2.4;
+    void now;
+    return { ok: true, reason: '', lockTime, d };
+  }
+
+  private sendLock(p: Player) {
+    if (p.bot) return;
+    const ws = this.playerSocket.get(p.id);
+    if (!ws) return;
+    const target = p.lockTarget ? this.players.get(p.lockTarget) : null;
+    const spec = planeOf(p.plane);
+    if (!target || !target.alive || spec.missiles <= 0) {
+      p.lockTarget = '';
+      p.lockSince = 0;
+      p.lockReady = false;
+      this.send(ws, { t: 'lock', target: null, pct: 0, ready: false, ammo: p.missilesLeft, reason: p.lockReason });
+      p.lockReason = '';
+      return;
+    }
+    const check = this.lockCheck(p, target, Date.now());
+    if (!check.ok) {
+      p.lockTarget = '';
+      p.lockSince = 0;
+      p.lockReady = false;
+      p.lockReason = check.reason;
+      this.send(ws, { t: 'lock', target: null, pct: 0, ready: false, ammo: p.missilesLeft, reason: p.lockReason });
+      p.lockReason = '';
+      return;
+    }
+    const pct = clamp((Date.now() - p.lockSince) / Math.max(0.1, check.lockTime), 0, 1);
+    p.lockReady = pct >= 1;
+    this.send(ws, {
+      t: 'lock',
+      target: target.id,
+      pct,
+      ready: p.lockReady,
+      ammo: p.missilesLeft,
+      reason: '',
+    });
+  }
+
+  private onLockRequest(ws: WebSocket, m: any) {
+    const p = this.playerOf(ws);
+    if (!p || !p.alive) return;
+    const target = this.players.get(String(m.target || ''));
+    if (!target || !target.alive || target.id === p.id) {
+      p.lockTarget = '';
+      p.lockSince = 0;
+      p.lockReason = '';
+      this.sendLock(p);
+      return;
+    }
+    const check = this.lockCheck(p, target, Date.now());
+    if (!check.ok) {
+      p.lockTarget = '';
+      p.lockSince = 0;
+      p.lockReason = check.reason;
+      this.sendLock(p);
+      return;
+    }
+    if (p.lockTarget !== target.id) {
+      p.lockTarget = target.id;
+      p.lockSince = Date.now();
+      p.lockReason = '';
+      p.lockReady = false;
+    }
+    this.sendLock(p);
+  }
+
+  private onMissile(ws: WebSocket, m: any) {
+    const p = this.playerOf(ws);
+    if (!p || !p.alive) return;
+    const now = Date.now();
+    const spec = planeOf(p.plane);
+    if (spec.missiles <= 0) return;
+    if (p.missilesLeft <= 0) {
+      this.send(ws, { t: 'notice', text: 'MISSILE RACKS EMPTY' });
+      return;
+    }
+    if (now - p.lastMissileAt < 700) return;
+    const target = this.players.get(String(m.target || ''));
+    if (!target || !target.alive || p.lockTarget !== target.id) {
+      this.send(ws, { t: 'notice', text: 'NO MISSILE LOCK' });
+      return;
+    }
+    const check = this.lockCheck(p, target, now);
+    if (!check.ok || !p.lockReady) {
+      this.send(ws, { t: 'notice', text: `LOCK NOT READY${check.reason ? ` - ${check.reason}` : ''}` });
+      return;
+    }
+
+    const tooClose = check.d < MISSILE_MIN_RANGE;
+    const overG = p.gLoad > MISSILE_MAX_G;
+    const dud = tooClose || overG;
+    const fwd = qForward(p.q);
+    const dir: Vec3 = overG
+      ? norm([Math.random() - 0.5, -0.4 - Math.random() * 0.4, Math.random() - 0.5])
+      : fwd;
+    const pos = add(p.pos, qRotate(p.q, [0, -0.4, 4]));
+    const missile: Missile = {
+      id: `msl-${++this.missileSeed}`,
+      ownerId: p.id,
+      targetId: target.id,
+      pos,
+      dir,
+      speed: dud ? 45 : p.speed + 80,
+      burn: dud ? 0 : MISSILE_BOOST,
+      age: 0,
+      seeker: !dud,
+    };
+    this.missiles.set(missile.id, missile);
+    p.missilesLeft--;
+    p.lastMissileAt = now;
+    p.lockTarget = '';
+    p.lockSince = 0;
+    p.lockReady = false;
+    this.sendLock(p);
+    this.broadcast({ t: 'msl', id: missile.id, o: p.id, target: target.id, p: pos, d: dir, s: missile.speed, burn: missile.burn, seeker: missile.seeker });
+    this.send(ws, {
+      t: 'notice',
+      text: overG
+        ? 'OVER-G LAUNCH - MISSILE RIPPED OFF THE RAIL'
+        : tooClose
+          ? 'TOO CLOSE - MISSILE DID NOT ARM'
+          : 'FOX TWO - MISSILE AWAY',
+    });
+  }
+
+  private endMissile(m: Missile, hit: string | null, water = false) {
+    this.missiles.delete(m.id);
+    this.broadcast({ t: 'mslend', id: m.id, p: m.pos, hit, water });
+  }
+
+  private tickMissiles(now: number, dt: number) {
+    for (const m of [...this.missiles.values()]) {
+      m.age += dt;
+      m.burn = Math.max(0, m.burn - dt);
+      if (m.burn > 0) {
+        m.speed = Math.min(920, m.speed + 270 * dt);
+      } else {
+        m.speed = Math.max(0, m.speed - (16 + m.speed * 0.032) * dt);
+      }
+      const target = this.players.get(m.targetId);
+      if (m.seeker && m.age > 0.35 && target && target.alive) {
+        const targetVel = scale(qForward(target.q), target.speed);
+        const d = dist(target.pos, m.pos);
+        const tgo = clamp(d / Math.max(140, m.speed), 0, 2.4);
+        const aim = add(target.pos, scale(targetVel, tgo));
+        const desired = norm(sub(aim, m.pos));
+        const angle = Math.acos(clamp(dot(m.dir, desired), -1, 1));
+        const maxTurn = Math.min(2.7, 343 / Math.max(95, m.speed));
+        const step = Math.min(angle, maxTurn * dt);
+        m.dir = rotateDirTowards(m.dir, desired, step);
+        // Hard turns trade airspeed for lateral acceleration.
+        m.speed = Math.max(0, m.speed - m.speed * step * 0.52);
+      }
+      if (m.speed < 95) {
+        m.dir = norm([m.dir[0], m.dir[1] - dt * 1.4, m.dir[2]]);
+      }
+      m.pos = add(m.pos, scale(m.dir, m.speed * dt));
+
+      if (m.pos[1] < 1) {
+        this.endMissile(m, null, true);
+        continue;
+      }
+      if (terrainHeightAt(m.pos[0], m.pos[2]) > m.pos[1]) {
+        this.endMissile(m, null);
+        continue;
+      }
+      if (m.seeker && target && target.alive && dist(m.pos, target.pos) < 30) {
+        const owner = this.players.get(m.ownerId) ?? null;
+        const local = qRotate(qConj(target.q), sub(m.pos, target.pos));
+        const zone = classifyHit(local, planeOf(target.plane).model.kind);
+        this.damage(target, MISSILE_DAMAGE, owner, now, zone, m.pos, 'missile');
+        this.endMissile(m, target.id);
+        continue;
+      }
+      if (m.age > 14 || m.speed < 18) {
+        this.endMissile(m, null);
+        continue;
+      }
+      this.broadcast({
+        t: 'msl',
+        id: m.id,
+        o: m.ownerId,
+        target: m.targetId,
+        p: m.pos,
+        d: m.dir,
+        s: m.speed,
+        burn: m.burn,
+        seeker: m.seeker,
+      });
+    }
   }
 
   private onHit(ws: WebSocket, m: any) {
@@ -478,6 +724,9 @@ export class Arena {
     p.dmgBy.clear();
     p.lastHit.clear();
     p.systems = emptySystems();
+    p.lockTarget = '';
+    p.lockSince = 0;
+    p.lockReady = false;
     this.broadcast({ t: 'sys', id: p.id, sys: p.systems });
     this.broadcastRoster();
   }
@@ -543,7 +792,15 @@ export class Arena {
 
   // ---------------------------------------------------------------- combat
 
-  private damage(target: Player, amount: number, by: Player | null, now: number, zone: HitZone = 'fuselage', point?: Vec3) {
+  private damage(
+    target: Player,
+    amount: number,
+    by: Player | null,
+    now: number,
+    zone: HitZone = 'fuselage',
+    point?: Vec3,
+    reason: 'shot' | 'missile' = 'shot',
+  ) {
     if (!target.alive) return;
     if (now < target.invulnUntil) return;
     const spec = planeOf(target.plane);
@@ -561,7 +818,7 @@ export class Arena {
     const impact: Vec3 = point ? [...point] : [...target.pos];
     this.broadcast({ t: 'dmg', id: target.id, hp: Math.max(0, Math.round(target.hp)), by: by ? by.id : null, zone, p: impact });
     if (target.hp <= 0) {
-      this.kill(target, by, zone === 'pilot' ? 'pilot' : 'shot', now, zone);
+      this.kill(target, by, zone === 'pilot' ? 'pilot' : reason, now, zone);
     } else if (zone === 'wing' && Math.max(target.systems.wingL, target.systems.wingR) >= 3) {
       // A missing wing is not a handling penalty: the airframe is done.
       this.kill(target, by, 'wing', now, zone);
@@ -580,6 +837,9 @@ export class Arena {
     victim.lastHit.clear();
     victim.dmgBy.delete(victim.id);
     victim.systems = emptySystems();
+    victim.lockTarget = '';
+    victim.lockSince = 0;
+    victim.lockReady = false;
 
     const vprof = this.profileOf(victim);
     if (vprof) {
@@ -643,6 +903,13 @@ export class Arena {
     p.systems = emptySystems();
     p.lastHit.clear();
     p.dmgBy.clear();
+    p.missilesLeft = spec.missiles;
+    p.lockTarget = '';
+    p.lockSince = 0;
+    p.lockReason = '';
+    p.lockReady = false;
+    p.gLoad = 0;
+    p.lastMissileAt = 0;
     if (p.bot) {
       p.botState = {
         dir: qForward(q),
@@ -728,6 +995,14 @@ export class Arena {
       lastHit: new Map(),
       dmgBy: new Map(),
       systems: emptySystems(),
+      missilesLeft: 0,
+      lockTarget: '',
+      lockSince: 0,
+      lastLockSent: 0,
+      lockReason: '',
+      lockReady: false,
+      gLoad: 0,
+      lastMissileAt: 0,
       botState: {
         dir: qForward(q),
         bank: 0,
@@ -889,6 +1164,9 @@ export class Arena {
           this.kill(p, null, 'crash', now);
         } else if (terrainHeightAt(p.pos[0], p.pos[2]) > p.pos[1]) {
           this.kill(p, null, 'terrain', now);
+        } else if (planeOf(p.plane).missiles > 0 && now - p.lastLockSent > 100) {
+          p.lastLockSent = now;
+          this.sendLock(p);
         }
         continue;
       }
@@ -901,6 +1179,7 @@ export class Arena {
         this.kill(p, null, 'terrain', now);
       }
     }
+    this.tickMissiles(now, dt);
 
     const pl: SnapshotEntry[] = [];
     for (const p of this.players.values()) {

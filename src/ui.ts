@@ -30,6 +30,12 @@ export interface FlightHud {
   /** Speed above stall, km/h. */
   stallMargin: number;
   target: { name: string; dist: number; alt: number; closure: number } | null;
+  missiles: number;
+  missileAmmo: number;
+  lockPct: number;
+  lockReady: boolean;
+  lockName: string;
+  lockReason: string;
 }
 
 const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -176,6 +182,7 @@ export class UI {
       <div><kbd>W</kbd><span>/</span><kbd>S</kbd><span>throttle</span></div>
       <div><kbd>A</kbd><span>/</span><kbd>D</kbd><span>roll / dodge</span></div>
       <div><kbd>LMB</kbd><span>cannons</span></div>
+      <div><kbd>F</kbd><span>missile</span></div>
       <div><kbd>R</kbd><span>reload</span></div>
       <div><kbd>TAB</kbd><span>scoreboard</span></div>
       <div><kbd>H</kbd><span>hangar any time</span></div>
@@ -260,6 +267,11 @@ export class UI {
       <div class="target-head"><span>TARGET</span><b data-el="tgt-name">—</b></div>
       <div class="target-row"><span>RNG</span><b data-el="tgt-range">—</b><span>ALT</span><b data-el="tgt-alt">—</b></div>
       <div class="target-row"><span>Vc</span><b data-el="tgt-closure">—</b><em>M/S</em></div>
+    </div>
+    <div class="missile-panel panel hidden" id="missile-panel" data-el="missile-panel">
+      <div class="msl-head"><span>MISSILES</span><b data-el="hud-missiles">2</b></div>
+      <div class="msl-lockbar"><i data-el="hud-lockbar"></i></div>
+      <div class="msl-status" data-el="hud-lock-status">NO LOCK</div>
     </div>
   </div>
   <div class="hud-bottom">
@@ -504,7 +516,7 @@ export class UI {
         <div class="card-era">${spec.era} <em>${spec.model.kind.toUpperCase()}</em></div>
         <h3>${spec.name}</h3>
         <p class="card-tag">${spec.tagline}</p>
-        <div class="card-guns">${spec.gunLabel}</div>
+        <div class="card-guns">${spec.gunLabel}${spec.missileLabel ? ` · ${spec.missileLabel}` : ''}</div>
         <div class="card-stats">${statBars(spec)}</div>
         <div class="card-foot">
           <div class="card-price">${owned ? '<span class="owned-tag">OWNED</span>' : `$${fmt(spec.price)}`}</div>
@@ -569,6 +581,21 @@ export class UI {
       this.el['tgt-range'].textContent = `${Math.round(target.dist)}M`;
       this.el['tgt-alt'].textContent = `${target.alt >= 0 ? '▲' : '▼'}${Math.abs(Math.round(target.alt))}M`;
       this.el['tgt-closure'].textContent = `${target.closure >= 0 ? '+' : ''}${Math.round(target.closure)}`;
+    }
+
+    const missilePanel = this.el['missile-panel'];
+    const hasMissiles = (spec?.missiles ?? 0) > 0;
+    missilePanel.classList.toggle('hidden', !hasMissiles);
+    if (hasMissiles) {
+      this.el['hud-missiles'].textContent = String(Math.max(0, f.missileAmmo));
+      this.el['hud-lockbar'].style.width = `${Math.round(f.lockPct * 100)}%`;
+      this.el['hud-lockbar'].classList.toggle('ready', f.lockReady);
+      let status = 'NO LOCK';
+      if (f.lockReady) status = `LOCKED · ${f.lockName || 'TARGET'} · F`;
+      else if (f.lockPct > 0) status = `LOCKING ${Math.round(f.lockPct * 100)}%`;
+      else if (f.lockReason) status = f.lockReason;
+      this.el['hud-lock-status'].textContent = status;
+      this.el['hud-lock-status'].classList.toggle('ready', f.lockReady);
     }
     this.setStall(f.stall);
   }

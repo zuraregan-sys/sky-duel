@@ -187,7 +187,7 @@ export class UI {
       <div><kbd>F</kbd><span>missile</span></div>
       <div><kbd>R</kbd><span>reload</span></div>
       <div><kbd>TAB</kbd><span>scoreboard</span></div>
-      <div><kbd>H</kbd><span>hangar any time</span></div>
+      <div><kbd>H</kbd><span>hangar / forfeit</span></div>
       <div><kbd>C</kbd><span>look back</span></div>
       <div><kbd>ESC</kbd><span>pause</span></div>
     </div>

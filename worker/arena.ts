@@ -522,6 +522,7 @@ export class Arena {
   private lockCheck(p: Player, target: Player, now: number) {
     const spec = planeOf(p.plane);
     if (spec.missiles <= 0) return { ok: false, reason: 'NO MISSILES', lockTime: 0, d: 0 };
+    if (p.missilesLeft <= 0) return { ok: false, reason: 'MISSILE RACKS EMPTY', lockTime: 0, d: 0 };
     const to = norm(sub(target.pos, p.pos));
     const d = dist(target.pos, p.pos);
     if (dot(qForward(p.q), to) < 0.55) return { ok: false, reason: 'TARGET OUT OF SEEKER CONE', lockTime: 0, d };
@@ -784,18 +785,43 @@ export class Arena {
     const p = this.playerOf(ws);
     if (!p || p.alive) return;
     const now = Date.now();
-    if (!p.inHangar && now < p.respawnAt) return;
+    if (now < p.respawnAt) return;
     this.spawn(p, now);
   }
 
   private onHangar(ws: WebSocket) {
     const p = this.playerOf(ws);
     if (!p) return;
+    const now = Date.now();
+    if (p.alive) {
+      // Leaving combat for the hangar is a forfeit, not a free repair. Credit
+      // the pilot who did the most damage before the aircraft is withdrawn.
+      let topId = '';
+      let topDamage = 0;
+      for (const [id, damage] of p.dmgBy) {
+        if (id !== p.id && damage > topDamage) {
+          topDamage = damage;
+          topId = id;
+        }
+      }
+      let killer = topId ? this.players.get(topId) ?? null : null;
+      if (!killer) {
+        // If a missile is already in flight at the forfeiting aircraft, credit
+        // the shooter rather than letting the target dodge the kill entirely.
+        for (const missile of this.missiles.values()) {
+          if (missile.targetId !== p.id || !missile.seeker) continue;
+          const owner = this.players.get(missile.ownerId);
+          if (owner && owner.alive) {
+            killer = owner;
+            break;
+          }
+        }
+      }
+      this.kill(p, killer, 'hangar', now);
+    }
     p.inHangar = true;
-    p.alive = false;
     p.hp = 0;
     p.speed = 0;
-    p.respawnAt = 0;
     p.dmgBy.clear();
     p.lastHit.clear();
     p.systems = emptySystems();
@@ -1244,7 +1270,7 @@ export class Arena {
           this.kill(p, null, 'crash', now);
         } else if (terrainHeightAt(p.pos[0], p.pos[2]) > p.pos[1]) {
           this.kill(p, null, 'terrain', now);
-        } else if (planeOf(p.plane).missiles > 0 && now - p.lastLockSent > 100) {
+        } else if (planeOf(p.plane).missiles > 0 && p.missilesLeft > 0 && now - p.lastLockSent > 100) {
           p.lastLockSent = now;
           this.sendLock(p);
         }

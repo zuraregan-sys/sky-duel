@@ -608,7 +608,7 @@ export class Game {
         this.lockState.reason = m.reason || '';
         this.sound.lockWarning(
           'own',
-          !!m.target,
+          !!m.target && m.ammo > 0,
           m.ready,
           m.pct,
           m.lockTime ?? 2.2,
@@ -859,7 +859,9 @@ export class Game {
           ? 'CRASHED'
           : reason === 'wing'
             ? 'WING SHEARED'
-            : 'SHOT DOWN';
+            : reason === 'hangar'
+              ? 'FORFEIT'
+              : 'SHOT DOWN';
     this.ui.showDeath(killerName, planeOf(this.myPlane).name, detail, title);
     this.ui.setCrosshairMsg(null);
     this.ui.setStall(0);
@@ -898,6 +900,9 @@ export class Game {
 
   private enterHangar() {
     if (this.mode === 'hangar') return;
+    if (this.mode === 'playing' && this.alive) {
+      if (!window.confirm('Leaving combat for the hangar counts as a death. Continue?')) return;
+    }
     this.paused = false;
     this.ui.hidePause();
     if (this.mode === 'menu') {
@@ -1082,15 +1087,17 @@ export class Game {
   private onKill(m: Extract<ServerMsg, { t: 'kill' }>) {
     const feedName = (name: string, mine: boolean) => `<b class="${mine ? 'me' : ''}">${name.toUpperCase()}</b>`;
     const pilotKill = m.reason === 'pilot';
+    const forfeit = m.reason === 'hangar';
+    const tag = pilotKill ? ' <span class="kf-sys">PILOT</span>' : forfeit ? ' <span class="kf-sys">FORFEIT</span>' : '';
     if (m.killer) {
       const youKilled = m.killer === this.myId;
       const youDied = m.victim === this.myId;
       this.ui.killfeed(
-        `${feedName(m.killerName, youKilled)} <span class="kf-icon">${pilotKill ? '⌖' : '✈'}</span> ${feedName(m.victimName, youDied)}${pilotKill ? ' <span class="kf-sys">PILOT</span>' : ''}`,
+        `${feedName(m.killerName, youKilled)} <span class="kf-icon">${pilotKill ? '⌖' : '✈'}</span> ${feedName(m.victimName, youDied)}${tag}`,
         youKilled ? 'you' : youDied ? 'death' : 'normal',
       );
     } else {
-      const how = m.reason === 'terrain' ? 'CRASHED' : m.reason === 'missile' ? 'MISSILE' : 'SPLASHED';
+      const how = m.reason === 'terrain' ? 'CRASHED' : m.reason === 'missile' ? 'MISSILE' : forfeit ? 'FORFEIT' : 'SPLASHED';
       this.ui.killfeed(`${feedName(m.victimName, m.victim === this.myId)} <span class="kf-icon">⌁</span> <span class="kf-sys">${how}</span>`, m.victim === this.myId ? 'death' : 'normal');
     }
     const victim = this.remotes.get(m.victim);
@@ -1104,7 +1111,8 @@ export class Game {
     const burstNow = performance.now();
     const d = Math.hypot(m.pos[0] - this.pos[0], m.pos[1] - this.pos[1], m.pos[2] - this.pos[2]);
     const localBurstHandled = own && burstNow - this.lastCrashBurstAt < 1500;
-    if (!localBurstHandled) {
+    const forfeitInHangar = own && m.reason === 'hangar' && this.mode === 'hangar';
+    if (!localBurstHandled && !forfeitInHangar) {
       if (m.reason === 'crash') {
         // A water impact is a splash, not a fireball.
         this.splash(m.pos, own ? 1.5 : 1.2);
@@ -1137,7 +1145,7 @@ export class Game {
       this.lastKillFlashAt = performance.now();
       this.lastLocalHitAt = this.lastKillFlashAt;
     }
-    if (m.victim === this.myId && this.mode !== 'dead') {
+    if (m.victim === this.myId && this.mode !== 'dead' && this.mode !== 'hangar') {
       const detail =
         m.reason === 'pilot'
           ? 'COCKPIT HIT'
@@ -1149,10 +1157,19 @@ export class Game {
                 ? 'WING SHEARED OFF'
                 : m.reason === 'missile'
                   ? 'MISSILE IMPACT'
-                  : m.zone && m.zone !== 'fuselage'
-                    ? `${systemsLabel(m.zone).toUpperCase()} DAMAGE`
-                    : 'AIRFRAME DESTROYED';
-      this.die(m.killerName || 'THE SEA', m.reason, detail);
+                  : m.reason === 'hangar'
+                    ? 'LEFT THE FIGHT'
+                    : m.zone && m.zone !== 'fuselage'
+                      ? `${systemsLabel(m.zone).toUpperCase()} DAMAGE`
+                      : 'AIRFRAME DESTROYED';
+      this.die(m.killerName || (m.reason === 'hangar' ? 'THE HANGAR' : 'THE SEA'), m.reason, detail);
+    } else if (m.victim === this.myId && this.mode === 'hangar') {
+      const label = m.reason === 'hangar' ? 'FORFEIT' : m.reason === 'missile' ? 'MISSILE HIT' : 'SHOT DOWN';
+      const sub =
+        m.reason === 'hangar'
+          ? 'Leaving combat counted as a death. Redeploy in 4s.'
+          : 'You were shot down before reaching the hangar.';
+      this.ui.toast(label, sub, 'bad');
     }
   }
 
@@ -2621,7 +2638,7 @@ export class Game {
         this.net.send({ t: 'ping', ts: now });
       }
       const mslSpec = planeOf(this.myPlane);
-      if (mslSpec.missiles > 0 && !this.paused && now - this.lastLockRequest > 300) {
+      if (mslSpec.missiles > 0 && this.lockState.ammo > 0 && !this.paused && now - this.lastLockRequest > 300) {
         const target = this.reticleTargetId;
         if (target !== this.lastLockTarget || target) {
           this.lastLockRequest = now;

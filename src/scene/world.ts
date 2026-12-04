@@ -769,15 +769,36 @@ export class World {
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-    const mesh = new THREE.Mesh(
-      geo,
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.96,
-        metalness: 0.02,
-        side: THREE.DoubleSide,
-      }),
-    );
+    const terrainMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.96,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+    terrainMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uDetail = { value: this.waterTex };
+      shader.vertexShader =
+        'varying vec3 vTerrainPos;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           vTerrainPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+        );
+      shader.fragmentShader =
+        'uniform sampler2D uDetail;\nvarying vec3 vTerrainPos;\n' +
+        shader.fragmentShader.replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+           float tDetailA = texture2D(uDetail, vTerrainPos.xz * 0.045).r;
+           float tDetailB = texture2D(uDetail, vTerrainPos.xz * 0.16 + 0.37).r;
+           float tDetail = tDetailA * 0.65 + tDetailB * 0.35;
+           float tFade = 1.0 - smoothstep(240.0, 1700.0, length(vViewPosition));
+           diffuseColor.rgb *= mix(1.0, 0.82 + tDetail * 0.36, tFade * 0.8);`,
+        );
+    };
+    terrainMat.customProgramCacheKey = () => 'terrain-detail-v1';
+
+    const mesh = new THREE.Mesh(geo, terrainMat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.position.set(land.x, 0, land.z);
@@ -1283,6 +1304,10 @@ export class World {
     this.waterMat.uniforms.uTime.value = this.time;
     if (this.shoreMat) this.shoreMat.uniforms.uTime.value = this.time;
     this.updateWeather(dt);
+  }
+
+  get storminess() {
+    return this.weatherMix;
   }
 
   render() {

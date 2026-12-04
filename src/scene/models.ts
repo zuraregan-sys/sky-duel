@@ -621,8 +621,15 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
            transformed.x += uFlex.x * flexAlong * 0.012;
            transformed.y += uFlex.y * (flexAlong * 0.013 + flexSpan * 0.018);`,
         );
+      // Cheap Fresnel rim: separates dark airframes from sky, terrain and storms.
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+         float rimFresnel = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
+         totalEmissiveRadiance += vec3(0.18, 0.28, 0.42) * rimFresnel;`,
+      );
     };
-    mat.customProgramCacheKey = () => 'plane-flex-v2';
+    mat.customProgramCacheKey = () => 'plane-flex-v3';
   }
 
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D = g) => {

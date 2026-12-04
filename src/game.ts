@@ -78,6 +78,7 @@ interface Remote {
   lastSmoke: number;
   lastHoleSmoke: number;
   lastFireAt: number;
+  lastVapor: number;
 }
 
 interface Bullet {
@@ -358,6 +359,11 @@ export class Game {
   private shake = 0;
   private hitKick = new THREE.Vector3();
   private hitKickRoll = 0;
+  private vibePhase = 0;
+  private lastVapor = 0;
+  private speedLines: THREE.LineSegments | null = null;
+  private speedLineData: Float32Array | null = null;
+  private speedLineCount = 0;
   private crashAt = 0;
   private systems: Systems = emptySystems();
   private stallAmount = 0;
@@ -478,6 +484,7 @@ export class Game {
     this.maxBullets = this.touchMode ? 180 : 240;
     const canvas = document.getElementById('scene') as HTMLCanvasElement;
     this.world = new World(canvas);
+    this.initSpeedLines();
     this.ui = new UI(document.getElementById('ui')!);
     this.reticle = new Reticle(this.ui.reticleCanvas);
 
@@ -1323,6 +1330,7 @@ export class Game {
       lastSmoke: 0,
       lastHoleSmoke: 0,
       lastFireAt: 0,
+      lastVapor: 0,
     };
     this.remotes.set(id, r);
     return r;
@@ -1518,6 +1526,13 @@ export class Game {
   private onEnemyShot(id: string, p: Vec3, d: Vec3, speed: number, n = 1) {
     const from = new THREE.Vector3(p[0], p[1], p[2]);
     const dir = new THREE.Vector3(d[0], d[1], d[2]).normalize();
+    // A round cracking past the canopy is worth a small flinch.
+    const toMe = new THREE.Vector3(this.pos[0] - p[0], this.pos[1] - p[1], this.pos[2] - p[2]);
+    const along = toMe.dot(dir);
+    if (along > 0 && along < 800) {
+      const miss = toMe.addScaledVector(dir, -along).length();
+      if (miss < 15) this.shake = Math.max(this.shake, 0.15);
+    }
     const side = new THREE.Vector3(0, 1, 0).cross(dir).normalize();
     const spec = planeOf(this.remotes.get(id)?.plane || 'mustang');
     const count = Math.max(1, Math.min(6, Math.round(n)));
@@ -1761,6 +1776,98 @@ export class Game {
     }
   }
 
+  // ------------------------------------------------------------ speed cues
+
+  /** Camera-local streaks that sell forward momentum at speed. */
+  private initSpeedLines() {
+    const count = this.touchMode ? 80 : 140;
+    const data = new Float32Array(count * 6);
+    for (let i = 0; i < count; i++) {
+      const o = i * 6;
+      const x = (Math.random() - 0.5) * 92;
+      const y = (Math.random() - 0.5) * 54;
+      const z = -20 - Math.random() * 300;
+      const len = 5 + Math.random() * 19;
+      data[o] = x;
+      data[o + 1] = y;
+      data[o + 2] = z;
+      data[o + 3] = x;
+      data[o + 4] = y;
+      data[o + 5] = z - len;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(data, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: 0xd8f2ff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const lines = new THREE.LineSegments(geo, mat);
+    lines.frustumCulled = false;
+    lines.visible = false;
+    this.world.scene.add(lines);
+    this.speedLines = lines;
+    this.speedLineData = data;
+    this.speedLineCount = count;
+  }
+
+  private updateSpeedLines(dt: number) {
+    if (!this.speedLines || !this.speedLineData) return;
+    const ratio = clamp(this.speed / Math.max(80, planeOf(this.myPlane).speed), 0, 1.5);
+    const mat = this.speedLines.material as THREE.LineBasicMaterial;
+    const visible = this.mode === 'playing' || this.mode === 'dead';
+    const target = visible ? clamp((ratio - 0.32) / 0.9, 0, 1) * 0.4 : 0;
+    mat.opacity += (target - mat.opacity) * Math.min(1, dt * 5);
+    this.speedLines.visible = mat.opacity > 0.01;
+    if (!this.speedLines.visible) return;
+
+    const cam = this.world.camera;
+    this.speedLines.position.copy(cam.position);
+    this.speedLines.quaternion.copy(cam.quaternion);
+    const data = this.speedLineData;
+    const dz = (45 + this.speed * 1.8) * dt;
+    for (let i = 0; i < this.speedLineCount; i++) {
+      const o = i * 6;
+      data[o + 2] += dz;
+      data[o + 5] += dz;
+      if (data[o + 2] > -6) {
+        const x = (Math.random() - 0.5) * 92;
+        const y = (Math.random() - 0.5) * 54;
+        const z = -220 - Math.random() * 170;
+        const len = 5 + Math.random() * 22;
+        data[o] = x;
+        data[o + 1] = y;
+        data[o + 2] = z;
+        data[o + 3] = x;
+        data[o + 4] = y;
+        data[o + 5] = z - len;
+      }
+    }
+    (this.speedLines.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  /** Wingtip vapour under sustained G, for the player and nearby aircraft. */
+  private emitVaporPair(pos: Vec3, q: Quat, planeId: string, strength: number) {
+    const spec = planeOf(planeId);
+    const span = 4.7 * spec.model.scale;
+    for (const side of [-1, 1]) {
+      const tip = add(pos, qRotate(q, [side * span, 0.05, 0]));
+      this.addParticle(
+        new THREE.Vector3(tip[0], tip[1], tip[2]),
+        new THREE.Vector3((Math.random() - 0.5) * 0.8, 0.25 + Math.random() * 0.6, (Math.random() - 0.5) * 0.8),
+        0.5 + Math.random() * 0.3,
+        0.9,
+        5 + Math.random() * 2.5,
+        this.smokeTex,
+        false,
+        0xeaf6ff,
+        0.3 + strength * 0.22,
+      );
+    }
+  }
+
   private onMissileEnd(m: Extract<ServerMsg, { t: 'mslend' }>) {
     const visual = this.missileVisuals.get(m.id);
     this.sound.rocketMotor(m.id, false);
@@ -1964,6 +2071,10 @@ export class Game {
 
     this.applyOwnTransform();
     this.animateMesh(this.ownMesh, dt, this.throttle, now, this.gForce, this.stick, this.bank);
+    if (this.gForce > 3.4 && this.speed > 70 && now - this.lastVapor > 28) {
+      this.lastVapor = now;
+      this.emitVaporPair(this.pos, this.visualQ, this.myPlane, clamp((this.gForce - 3) / 6, 0, 1));
+    }
 
     if (now - this.lastStateSent >= 50) {
       this.lastStateSent = now;
@@ -2196,6 +2307,16 @@ export class Game {
         remoteG = clamp(1 + ((angle / (spanMs / 1000)) * q2.s) / 9.81, 1, 9);
       }
       this.animateMesh(r.mesh, dt, remoteThrottle, performance.now(), remoteG);
+      const nowVapor = performance.now();
+      if (remoteG > 3.4 && (lastSample?.s ?? 0) > 70 && nowVapor - r.lastVapor > 36) {
+        r.lastVapor = nowVapor;
+        this.emitVaporPair(
+          [r.pos.x, r.pos.y, r.pos.z],
+          [r.quat.x, r.quat.y, r.quat.z, r.quat.w],
+          r.plane,
+          clamp((remoteG - 3) / 6, 0, 1),
+        );
+      }
       const holeNow = performance.now();
       const burning = r.alive && r.hp > 0 && r.hp / Math.max(1, r.maxHp) <= 0.3;
       r.mesh.fire.visible = burning;
@@ -2333,6 +2454,17 @@ export class Game {
         this.hitKickRoll *= Math.exp(-dt * 9);
       }
 
+      // High-frequency airframe vibration: speed, G-load and cannon fire.
+      const speedRatio = clamp(this.speed / spec.speed, 0, 1.4);
+      this.vibePhase += dt * (82 + speedRatio * 72);
+      const vib =
+        (0.0022 + speedRatio * 0.0052 + clamp(this.gForce - 1, 0, 7) * 0.0011) *
+        (this.firing ? 2.2 : 1);
+      cam.position.x += Math.sin(this.vibePhase) * vib;
+      cam.position.y += Math.sin(this.vibePhase * 1.37 + 1.1) * vib * 0.8;
+      cam.position.z += Math.cos(this.vibePhase * 0.91 + 2.3) * vib * 0.5;
+      cam.rotateZ(Math.sin(this.vibePhase * 1.11) * vib * 0.03);
+
       // Smooth sinusoidal shake; no per-frame random vibration.
       if (this.shake > 0.002) {
         this.shakePhase += dt * 42;
@@ -2349,8 +2481,12 @@ export class Game {
         cam.position.y += Math.cos(this.buffetPhase * 1.27) * amp;
       }
 
-      const targetFov = 60 + clamp(this.speed / spec.speed, 0, 1.3) * 11;
-      cam.fov += (targetFov - cam.fov) * (1 - Math.exp(-dt * 2.5));
+      const targetFov =
+        58 +
+        clamp(this.speed / spec.speed, 0, 1.35) * 13 +
+        clamp((this.throttle - 0.7) / 0.3, 0, 1) * 6 +
+        clamp(this.gForce - 1, 0, 6) * 0.4;
+      cam.fov += (clamp(targetFov, 58, 90) - cam.fov) * (1 - Math.exp(-dt * 2.5));
       cam.updateProjectionMatrix();
     } else if (this.mode === 'dead') {
       const t = performance.now() * 0.00016;
@@ -2375,6 +2511,8 @@ export class Game {
 
   private updateMenu(dt: number) {
     this.menuT += dt;
+    if (this.speedLines) this.speedLines.visible = false;
+    this.ui.setSunFlare(0, 0, 0);
     const t = this.menuT * 0.28;
     const radius = 220;
     const center: Vec3 = [0, 500, 0];
@@ -3379,6 +3517,8 @@ export class Game {
       }
       this.updateRemotes(dt);
       this.updateCamera(dt);
+      this.updateSpeedLines(dt);
+    this.updateSunFlare();
       this.world.update(dt, new THREE.Vector3(this.pos[0], this.pos[1], this.pos[2]));
     }
 
@@ -3453,6 +3593,27 @@ export class Game {
     const right = qRight(this.visualQ);
     const pan = dd > 0.5 ? clamp(dot(norm(d), right), -1, 1) : 0;
     return { pan, dist: dd };
+  }
+
+  private updateSunFlare() {
+    if (this.ui.state === 'hangar') {
+      this.ui.setSunFlare(0, 0, 0);
+      return;
+    }
+    const cam = this.world.camera;
+    const dir = new THREE.Vector3(0.55, 0.62, -0.55).normalize();
+    const fwd = new THREE.Vector3();
+    cam.getWorldDirection(fwd);
+    const facing = fwd.dot(dir);
+    if (facing < 0.12) {
+      this.ui.setSunFlare(0, 0, 0);
+      return;
+    }
+    const sun = cam.position.clone().addScaledVector(dir, 9000);
+    const p = this.projectPoint([sun.x, sun.y, sun.z]);
+    const clear = 1 - clamp(this.world.storminess, 0, 1);
+    const opacity = p ? clamp((facing - 0.12) / 0.55, 0, 1) * clear * 0.55 : 0;
+    this.ui.setSunFlare(p?.x ?? 0, p?.y ?? 0, opacity);
   }
 
   private updateRespawnCountdown(now: number) {

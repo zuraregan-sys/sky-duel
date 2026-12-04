@@ -393,6 +393,12 @@ export class UI {
   <div class="vignette" data-el="vignette"></div>
   <div class="health-warn" data-el="health-warn"></div>
   <div class="hit-dir" data-el="hit-dir"><i></i></div>
+  <div class="sun-flare" data-el="sun-flare">
+    <i class="sun-core"></i>
+    <i class="sun-ghost" style="--gf: 0.5"></i>
+    <i class="sun-ghost" style="--gf: 0.82"></i>
+    <i class="sun-ghost" style="--gf: 1.12"></i>
+  </div>
   <div class="lightning-flash" data-el="lightning-flash"></div>
   <div class="alerts" data-el="alerts"></div>
   <div class="crosshair-msg hidden" data-el="crosshair-msg" data-i18n="hud.returnArea">RETURN TO COMBAT AREA</div>
@@ -816,6 +822,25 @@ export class UI {
     const on = pct < 0.4;
     el.classList.toggle('on', on);
     if (on) el.style.setProperty('--warn', String(Math.min(0.85, (0.4 - pct) * 2.4)));
+  }
+
+  setSunFlare(x: number, y: number, opacity: number) {
+    const el = this.el['sun-flare'];
+    if (!el) return;
+    el.style.opacity = String(Math.max(0, Math.min(1, opacity)));
+    if (opacity <= 0.01) return;
+    const cx = window.innerWidth / 2;
+    const cy = window.innerHeight / 2;
+    const core = el.querySelector('.sun-core') as HTMLElement | null;
+    if (core) {
+      core.style.left = `${x}px`;
+      core.style.top = `${y}px`;
+    }
+    el.querySelectorAll<HTMLElement>('.sun-ghost').forEach((ghost) => {
+      const f = Number(ghost.style.getPropertyValue('--gf') || '0.6');
+      ghost.style.left = `${x + (cx - x) * f}px`;
+      ghost.style.top = `${y + (cy - y) * f}px`;
+    });
   }
 
   killfeed(text: string, kind: 'normal' | 'you' | 'death' = 'normal') {

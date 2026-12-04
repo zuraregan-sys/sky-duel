@@ -62,18 +62,98 @@ export interface PlaneMesh {
   resetDamage(): void;
 }
 
+/* ------------------------------------------------------------------ merge helpers */
+
+/**
+ * Bake per-object transforms into one non-indexed geometry. Used to collapse
+ * static decorations, gun barrels and propeller blades into single draw calls.
+ * The source geometries are left untouched.
+ */
+function mergeTransformed(items: Array<{ geo: THREE.BufferGeometry; matrix?: THREE.Matrix4 }>): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uv: number[] = [];
+  for (const item of items) {
+    const src = item.geo.index ? item.geo.toNonIndexed() : item.geo.clone();
+    if (item.matrix) src.applyMatrix4(item.matrix);
+    const p = src.getAttribute('position');
+    const n = src.getAttribute('normal');
+    const u = src.getAttribute('uv');
+    for (let i = 0; i < p.count; i++) {
+      pos.push(p.getX(i), p.getY(i), p.getZ(i));
+      if (n) nor.push(n.getX(i), n.getY(i), n.getZ(i));
+      else nor.push(0, 1, 0);
+      if (u) uv.push(u.getX(i), u.getY(i));
+      else uv.push(0, 0);
+    }
+    src.dispose();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 /* ------------------------------------------------------------------ materials */
 
-function paint(color: string, metalness = 0.4, roughness = 0.38) {
+let roughTexCache: THREE.CanvasTexture | null = null;
+/** Shared weathering map: subtly varies roughness without loading an image. */
+function roughnessTexture(): THREE.CanvasTexture {
+  if (roughTexCache) return roughTexCache;
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#cfcfcf';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 1200; i++) {
+    const v = Math.round(160 + Math.random() * 70);
+    ctx.fillStyle = `rgba(${v},${v},${v},0.35)`;
+    ctx.fillRect(Math.random() * size, Math.random() * size, 1 + Math.random() * 3, 1 + Math.random() * 3);
+  }
+  for (let i = 0; i < 12; i++) {
+    const x = Math.random() * size;
+    const g = ctx.createLinearGradient(x, 0, x + 14, 0);
+    g.addColorStop(0, 'rgba(240,240,240,0)');
+    g.addColorStop(0.5, 'rgba(245,245,245,0.35)');
+    g.addColorStop(1, 'rgba(240,240,240,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x, 0, 14, size);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = 4;
+  roughTexCache = tex;
+  return tex;
+}
+
+
+
+function paint(color: string, metalness = 0.4, roughness = 0.38, clearcoat = 0.55) {
   return new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(color),
     metalness,
     roughness,
-    clearcoat: 0.55,
+    clearcoat,
     clearcoatRoughness: 0.28,
     side: THREE.DoubleSide,
   });
 }
+
+/** Per-airframe finish: bare metal, matte camouflage, gloss sea blue, etc. */
+const FINISH: Record<string, { metal: number; rough: number; clear: number }> = {
+  mustang: { metal: 0.62, rough: 0.31, clear: 0.38 },
+  spitfire: { metal: 0.18, rough: 0.5, clear: 0.25 },
+  zero: { metal: 0.15, rough: 0.53, clear: 0.22 },
+  corsair: { metal: 0.42, rough: 0.37, clear: 0.5 },
+  sabre: { metal: 0.56, rough: 0.29, clear: 0.46 },
+  mig15: { metal: 0.5, rough: 0.37, clear: 0.34 },
+  phantom: { metal: 0.46, rough: 0.4, clear: 0.36 },
+  raptor: { metal: 0.32, rough: 0.5, clear: 0.26 },
+};
 
 /** Shared panel-line / rivet / grime detail texture. White base so the paint colour shows through. */
 function detailTexture(): THREE.CanvasTexture {
@@ -227,6 +307,8 @@ export interface WingCfg {
   sweep: number;
   thickness: number;
   style: WingStyle;
+  /** Multiplier on the style's dihedral; 0 = flat, negative = anhedral. */
+  rise?: number;
 }
 
 function wingDihedral(style: WingStyle, x: number): number {
@@ -236,6 +318,10 @@ function wingDihedral(style: WingStyle, x: number): number {
   return x * 0.02;
 }
 
+function wingRise(cfg: WingCfg, x: number): number {
+  return wingDihedral(cfg.style, x) * (cfg.rise ?? 1);
+}
+
 export function wingGeometry(cfg: WingCfg, side: 1 | -1 = 1): THREE.BufferGeometry {
   const S = 26;
   const P = 18;
@@ -243,6 +329,7 @@ export function wingGeometry(cfg: WingCfg, side: 1 | -1 = 1): THREE.BufferGeomet
   const uv: number[] = [];
   const idx: number[] = [];
   const rings: number[][] = [];
+  const rise = cfg.rise ?? 1;
   for (let i = 0; i <= S; i++) {
     const t = i / S;
     const x = t * cfg.span;
@@ -253,7 +340,7 @@ export function wingGeometry(cfg: WingCfg, side: 1 | -1 = 1): THREE.BufferGeomet
       chord = cfg.root + (cfg.tip - cfg.root) * t;
     }
     const zc = cfg.sweep * t;
-    const y0 = wingDihedral(cfg.style, x);
+    const y0 = wingDihedral(cfg.style, x) * rise;
     const th = cfg.thickness * (1 - 0.48 * t) * 0.5;
     const ring: number[] = [];
     for (let j = 0; j < P; j++) {
@@ -284,8 +371,8 @@ export function wingGeometry(cfg: WingCfg, side: 1 | -1 = 1): THREE.BufferGeomet
       else idx.push(c, ring[j2], ring[j]);
     }
   };
-  cap(rings[0], 0, wingDihedral(cfg.style, 0), 0, 0, false);
-  cap(rings[S], cfg.span, wingDihedral(cfg.style, cfg.span), cfg.sweep, 1.8, true);
+  cap(rings[0], 0, 0, 0, 0, false);
+  cap(rings[S], cfg.span, wingDihedral(cfg.style, cfg.span) * rise, cfg.sweep, 1.8, true);
   if (side < 0) {
     // Mirror the finished right-hand wing: negate X and swap the triangle
     // winding so the mirrored skin still faces outwards.
@@ -316,8 +403,8 @@ interface Airframe {
   radiators?: boolean;
   wing: WingCfg;
   wingPos: { y: number; z: number };
-  tail: { span: number; root: number; tip: number; sweep: number; z: number; y: number };
-  fin: { height: number; root: number; tip: number; sweep: number; z: number; y: number; twin?: boolean; cant?: number };
+  tail: { span: number; root: number; tip: number; sweep: number; z: number; y: number; rise?: number };
+  fin: { height: number; root: number; tip: number; sweep: number; z: number; y: number; twin?: boolean; cant?: number; round?: boolean };
   canopy: { z: number; sx: number; sy: number; sz: number; framed: boolean };
   prop?: { radius: number; blades: number; z: number };
   nozzles?: { xs: number[]; z: number; r: number };
@@ -347,9 +434,9 @@ export function airframe(spec: PlaneSpec): Airframe {
         wing: { span: 5.6, root: 2.95, tip: 1.2, sweep: 1.05, thickness: 0.2, style: 'straight' },
         wingPos: { y: -0.18, z: -0.35 },
         tail: { span: 2.25, root: 1.45, tip: 0.55, sweep: 0.45, z: 3.7, y: 0.08 },
-        fin: { height: 1.65, root: 1.75, tip: 0.55, sweep: 0.95, z: 3.55, y: 0.3 },
+        fin: { height: 1.65, root: 1.75, tip: 0.55, sweep: 0.95, z: 3.55, y: 0.3, round: true },
         canopy: { z: -1.2, sx: 0.8, sy: 0.64, sz: 2.0, framed: false },
-        prop: { radius: 1.28, blades: 3, z: -4.66 },
+        prop: { radius: 1.28, blades: 4, z: -4.66 },
       };
     case 'spitfire':
       return {
@@ -369,7 +456,7 @@ export function airframe(spec: PlaneSpec): Airframe {
         wing: { span: 5.5, root: 2.9, tip: 0.42, sweep: 0.2, thickness: 0.2, style: 'elliptical' },
         wingPos: { y: -0.16, z: -0.3 },
         tail: { span: 2.15, root: 1.4, tip: 0.5, sweep: 0.5, z: 3.55, y: 0.08 },
-        fin: { height: 1.55, root: 1.65, tip: 0.5, sweep: 0.85, z: 3.4, y: 0.3 },
+        fin: { height: 1.55, root: 1.65, tip: 0.5, sweep: 0.85, z: 3.4, y: 0.3, round: true },
         canopy: { z: -1.1, sx: 0.72, sy: 0.6, sz: 1.65, framed: true },
         prop: { radius: 1.2, blades: 4, z: -4.05 },
       };
@@ -390,7 +477,7 @@ export function airframe(spec: PlaneSpec): Airframe {
         wing: { span: 5.5, root: 2.75, tip: 1.05, sweep: 0.25, thickness: 0.19, style: 'straight' },
         wingPos: { y: -0.16, z: -0.3 },
         tail: { span: 2.2, root: 1.4, tip: 0.55, sweep: 0.45, z: 3.6, y: 0.08 },
-        fin: { height: 1.5, root: 1.7, tip: 0.55, sweep: 0.8, z: 3.45, y: 0.3 },
+        fin: { height: 1.5, root: 1.7, tip: 0.55, sweep: 0.8, z: 3.45, y: 0.3, round: true },
         canopy: { z: -1.0, sx: 0.7, sy: 0.58, sz: 1.7, framed: true },
         prop: { radius: 1.18, blades: 3, z: -4.55 },
       };
@@ -411,7 +498,7 @@ export function airframe(spec: PlaneSpec): Airframe {
         wing: { span: 5.75, root: 2.85, tip: 1.25, sweep: 0.4, thickness: 0.21, style: 'gull' },
         wingPos: { y: -0.2, z: -0.35 },
         tail: { span: 2.3, root: 1.45, tip: 0.55, sweep: 0.5, z: 3.75, y: 0.08 },
-        fin: { height: 1.6, root: 1.75, tip: 0.55, sweep: 0.85, z: 3.6, y: 0.3 },
+        fin: { height: 1.6, root: 1.75, tip: 0.55, sweep: 0.85, z: 3.6, y: 0.3, round: true },
         canopy: { z: -1.2, sx: 0.74, sy: 0.6, sz: 1.7, framed: true },
         prop: { radius: 1.3, blades: 4, z: -4.85 },
       };
@@ -454,7 +541,7 @@ export function airframe(spec: PlaneSpec): Airframe {
         wing: { span: 5.0, root: 2.9, tip: 0.95, sweep: 2.0, thickness: 0.12, style: 'swept' },
         wingPos: { y: -0.12, z: -0.4 },
         tail: { span: 2.2, root: 1.45, tip: 0.5, sweep: 0.75, z: 3.9, y: 0.08 },
-        fin: { height: 1.65, root: 1.8, tip: 0.55, sweep: 1.0, z: 3.8, y: 0.3 },
+        fin: { height: 1.65, root: 1.8, tip: 0.55, sweep: 1.0, z: 3.8, y: 0.3, round: true },
         canopy: { z: -1.55, sx: 0.7, sy: 0.56, sz: 1.9, framed: true },
         nozzles: { xs: [0], z: 4.7, r: 0.35 },
         fences: [2.6, 3.6],
@@ -475,9 +562,9 @@ export function airframe(spec: PlaneSpec): Airframe {
         ],
         noseIntake: false,
         sideIntakes: true,
-        wing: { span: 5.75, root: 3.45, tip: 1.05, sweep: 2.45, thickness: 0.13, style: 'swept' },
+        wing: { span: 5.75, root: 3.45, tip: 1.05, sweep: 2.45, thickness: 0.13, style: 'swept', rise: 0 },
         wingPos: { y: -0.12, z: -0.6 },
-        tail: { span: 2.5, root: 1.65, tip: 0.55, sweep: 1.0, z: 4.8, y: 0.08 },
+        tail: { span: 2.5, root: 1.65, tip: 0.55, sweep: 1.0, z: 4.8, y: 0.08, rise: -14 },
         fin: { height: 1.8, root: 1.9, tip: 0.55, sweep: 1.2, z: 4.5, y: 0.3, twin: true, cant: 0.16 },
         canopy: { z: -2.05, sx: 0.72, sy: 0.58, sz: 2.4, framed: true },
         nozzles: { xs: [-0.52, 0.52], z: 5.9, r: 0.34 },
@@ -497,9 +584,9 @@ export function airframe(spec: PlaneSpec): Airframe {
           { z: 6.1, rx: 0.04, ry: 0.06 },
         ],
         sideIntakes: true,
-        wing: { span: 5.2, root: 5.0, tip: 0.75, sweep: 3.3, thickness: 0.12, style: 'delta' },
+        wing: { span: 5.2, root: 5.0, tip: 0.75, sweep: 3.3, thickness: 0.12, style: 'delta', rise: -0.8 },
         wingPos: { y: -0.12, z: -0.7 },
-        tail: { span: 2.3, root: 1.6, tip: 0.5, sweep: 1.0, z: 4.9, y: 0.08 },
+        tail: { span: 2.3, root: 1.6, tip: 0.5, sweep: 1.0, z: 4.9, y: 0.08, rise: -11 },
         fin: { height: 1.7, root: 1.85, tip: 0.5, sweep: 1.15, z: 4.6, y: 0.3, twin: true, cant: 0.22 },
         canopy: { z: -2.1, sx: 0.7, sy: 0.55, sz: 2.2, framed: false },
         nozzles: { xs: [-0.5, 0.5], z: 6.0, r: 0.32 },
@@ -511,18 +598,8 @@ export function airframe(spec: PlaneSpec): Airframe {
 
 /* ------------------------------------------------------------------ details */
 
-function circleDecal(radius: number, color: string): THREE.Mesh {
-  const m = new THREE.Mesh(
-    new THREE.CircleGeometry(radius, 20),
-    new THREE.MeshBasicMaterial({
-      color,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    }),
-  );
+function circleDecal(radius: number, material: THREE.Material): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.CircleGeometry(radius, 20), material);
   m.rotation.x = -Math.PI / 2;
   m.renderOrder = 3;
   return m;
@@ -695,17 +772,28 @@ function flameTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): PlaneMesh {
+export interface PlaneMeshOptions {
+  /** Remote aircraft use a shallower damage-detail budget. */
+  lowDetail?: boolean;
+}
+
+export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string, options: PlaneMeshOptions = {}): PlaneMesh {
+  const holeLimit = options.lowDetail ? 72 : 150;
   const cfg = airframe(spec);
   const isJet = spec.model.kind === 'jet';
   const g = new THREE.Group();
   const accent = accentOverride || spec.accent;
   if (!detailCache) detailCache = detailTexture();
   const detail = detailCache;
-  const bodyMat = paint(spec.body, isJet ? 0.5 : 0.35, isJet ? 0.3 : 0.42);
+  const finish = FINISH[spec.id] ?? { metal: isJet ? 0.5 : 0.35, rough: isJet ? 0.3 : 0.42, clear: 0.45 };
+  const bodyMat = paint(spec.body, finish.metal, finish.rough, finish.clear);
   bodyMat.map = detail;
-  const wingMat = paint(spec.body, isJet ? 0.45 : 0.32, isJet ? 0.32 : 0.44);
+  bodyMat.roughnessMap = roughnessTexture();
+  bodyMat.roughness = Math.min(0.95, finish.rough / 0.82);
+  const wingMat = paint(spec.body, finish.metal * 0.92, finish.rough + 0.03, finish.clear * 0.9);
   wingMat.map = detail;
+  wingMat.roughnessMap = roughnessTexture();
+  wingMat.roughness = Math.min(0.95, (finish.rough + 0.03) / 0.82);
   const accentMat = paint(accent, 0.35, 0.35);
   accentMat.emissive = new THREE.Color(accent);
   accentMat.emissiveIntensity = 0.1;
@@ -816,10 +904,14 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   const holePoints: Vec3[] = [];
   const holePointBase: Vec3[] = [];
   const detachables: Array<{ mesh: THREE.Mesh; zone: HitZone }> = [];
+  const panelMeshes: THREE.Mesh[] = [];
+  const decalMeshes: THREE.Mesh[] = [];
+  const bodyParts: THREE.Mesh[] = [];
 
   // ---------------------------------------------------------- fuselage
   const body = addSkin(loftBody(cfg.stations), bodyMat);
   damageSurfaces.push(body);
+  bodyParts.push(body);
   if (cfg.cowl) {
     const cowl = addSkin(
       new THREE.CylinderGeometry(cfg.cowl.r * 0.96, cfg.cowl.r, cfg.cowl.len, 20),
@@ -828,8 +920,10 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     cowl.rotation.x = Math.PI / 2;
     cowl.position.z = cfg.cowl.z;
     damageSurfaces.push(cowl);
+    bodyParts.push(cowl);
     const lip = addSkin(new THREE.TorusGeometry(cfg.cowl.r * 0.92, 0.055, 6, 20), accentMat);
     lip.position.z = cfg.cowl.z - cfg.cowl.len / 2;
+    lip.castShadow = false;
     if (cfg.cowl.radial) {
       const face = add(new THREE.CircleGeometry(cfg.cowl.r * 0.78, 20), darkMat);
       face.position.z = cfg.cowl.z - cfg.cowl.len / 2 - 0.01;
@@ -839,6 +933,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       for (let i = 0; i < 3; i++) {
         const stack = add(new THREE.BoxGeometry(0.16, 0.09, 0.28), metalMat);
         stack.position.set(side * (cfg.cowl.r + 0.02), 0.16 - i * 0.16, cfg.cowl.z + 0.3 + i * 0.18);
+        stack.castShadow = false;
         detachables.push({ mesh: stack, zone: 'engine' });
       }
     }
@@ -870,9 +965,36 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     scoop.scale.set(0.72, 0.7, 2.6);
     scoop.position.set(0, -0.66, 0.55);
     damageSurfaces.push(scoop);
+    bodyParts.push(scoop);
     const mouth = add(new THREE.CircleGeometry(0.24, 12), darkMat);
     mouth.position.set(0, -0.63, -0.62);
     mouth.rotation.y = Math.PI;
+  }
+
+  // Anti-glare panel ahead of the cockpit on the piston fighters.
+  if (!isJet) {
+    const z = cfg.canopy.z - 1.55;
+    const rad = bodyRadiusAt(cfg.stations, z);
+    const glareMat = new THREE.MeshStandardMaterial({
+      color: 0x1b1f22,
+      metalness: 0.05,
+      roughness: 0.86,
+      side: THREE.DoubleSide,
+    });
+    const glare = addSkin(new THREE.BoxGeometry(0.5, 0.012, 1.5), glareMat);
+    glare.position.set(0, rad.ry + rad.y + 0.012, z);
+    glare.castShadow = false;
+  }
+
+  // Pointed radomes on the two modern fighters.
+  if (spec.id === 'phantom' || spec.id === 'raptor') {
+    const r = bodyRadiusAt(cfg.stations, cfg.stations[0].z).rx;
+    const radomeMat = paint(spec.id === 'phantom' ? '#191d21' : '#707880', 0.2, 0.56, 0.16);
+    const radome = addSkin(new THREE.ConeGeometry(r * 0.82, 1.0, 16), radomeMat);
+    radome.rotation.x = -Math.PI / 2;
+    radome.position.z = cfg.stations[0].z - 0.42;
+    radome.castShadow = false;
+    damageSurfaces.push(radome);
   }
 
   // Panel seams around the hull
@@ -882,6 +1004,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     seam.scale.y = rad.ry / rad.rx;
     seam.position.set(0, rad.y, z);
     seam.renderOrder = 2;
+    panelMeshes.push(seam);
   }
 
   // ---------------------------------------------------------- wings
@@ -897,6 +1020,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     fairing.scale.set(0.72, 0.34, 1.85);
     fairing.position.set(side * 0.62, cfg.wingPos.y + 0.015, cfg.wingPos.z - 0.1);
     damageSurfaces.push(fairing);
+    bodyParts.push(fairing);
   }
 
   // Spitfire-style under-wing radiator/oil-cooler housings.
@@ -905,6 +1029,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       const x = side * 1.62;
       const housing = addSkin(new THREE.BoxGeometry(0.44, 0.17, 1.25), wingMat);
       housing.position.set(x, cfg.wingPos.y - 0.19, cfg.wingPos.z + 0.25);
+      housing.castShadow = false;
       const mouth = add(new THREE.BoxGeometry(0.36, 0.12, 0.08), darkMat);
       mouth.position.set(x, cfg.wingPos.y - 0.19, cfg.wingPos.z - 0.37);
       detachables.push({ mesh: housing, zone: 'wing' });
@@ -922,17 +1047,19 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
 
   const wingTopY = (x: number) =>
     cfg.wingPos.y +
-    wingDihedral(cfg.wing.style, x) +
+    wingRise(cfg.wing, x) +
     cfg.wing.thickness * (1 - 0.48 * (x / cfg.wing.span)) * 0.5 +
     0.025;
 
   for (const side of [-1, 1]) {
     for (const x of [2.4, 4.0]) {
       if (x > cfg.wing.span - 0.45) continue;
-      const surface = addSkin(new THREE.BoxGeometry(0.72, 0.035, 0.32), wingMat);
+      const surface = addSkin(new THREE.BoxGeometry(0.72, 0.02, 0.32), wingMat);
+      surface.castShadow = false;
+      surface.userData.matte = true;
       surface.position.set(
         side * (x + 0.38),
-        wingTopY(x) + 0.018,
+        wingTopY(x) + 0.004,
         cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span) + chordAt(x) * 0.4,
       );
       detachables.push({ mesh: surface, zone: 'wing' });
@@ -950,6 +1077,21 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
         cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span),
       );
       line.renderOrder = 2;
+      panelMeshes.push(line);
+    }
+  }
+  if (spec.id === 'corsair') {
+    // The F4U's wing fold joint is part of its silhouette.
+    const x = 1.7;
+    for (const side of [-1, 1]) {
+      const line = add(new THREE.BoxGeometry(0.02, 0.012, chordAt(x) * 0.88), panelMat);
+      line.position.set(
+        side * (x + 0.38),
+        wingTopY(x) + 0.02,
+        cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span),
+      );
+      line.renderOrder = 2;
+      panelMeshes.push(line);
     }
   }
 
@@ -961,21 +1103,23 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     sweep: cfg.tail.sweep,
     thickness: 0.13,
     style: 'straight',
+    rise: cfg.tail.rise ?? 1,
   };
   for (const side of [-1, 1] as const) {
     const stab = addSkin(wingGeometry(tailCfg, side), wingMat);
     stab.position.set(side * 0.18, cfg.tail.y, cfg.tail.z);
     damageSurfaces.push(stab);
     const tip = addSkin(new THREE.BoxGeometry(0.55, 0.035, 0.3), wingMat);
+    tip.castShadow = false;
     tip.position.set(
       side * (cfg.tail.span * 0.9 + 0.18),
-      cfg.tail.y + 0.01,
+      cfg.tail.y + wingRise(tailCfg, cfg.tail.span * 0.9) + 0.01,
       cfg.tail.z + cfg.tail.sweep * 0.9,
     );
     detachables.push({ mesh: tip, zone: 'tail' });
   }
 
-  const finGeo = wingGeometry({ span: cfg.fin.height, root: cfg.fin.root, tip: cfg.fin.tip, sweep: cfg.fin.sweep, thickness: 0.14, style: 'straight' });
+  const finGeo = wingGeometry({ span: cfg.fin.height, root: cfg.fin.root, tip: cfg.fin.tip, sweep: cfg.fin.sweep, thickness: 0.14, style: cfg.fin.round ? 'elliptical' : 'straight' });
   finGeo.rotateZ(Math.PI / 2);
   const fins: THREE.Mesh[] = [];
   const finXs = cfg.fin.twin ? [-0.82, 0.82] : [0];
@@ -985,8 +1129,15 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     fin.rotation.z = cfg.fin.twin ? x * (cfg.fin.cant ?? 0.16) : 0;
     fins.push(fin);
     damageSurfaces.push(fin);
-    const tip = addSkin(new THREE.BoxGeometry(0.36, 0.28, 0.06), accentMat);
-    tip.position.set(x, cfg.fin.y + cfg.fin.height * 0.82, cfg.fin.z + cfg.fin.sweep * 0.75);
+    const tilt = fin.rotation.z;
+    const tip = addSkin(new THREE.BoxGeometry(0.16, 0.035, 0.55), wingMat);
+    tip.castShadow = false;
+    tip.rotation.z = tilt;
+    tip.position.set(
+      x - Math.sin(tilt) * cfg.fin.height,
+      cfg.fin.y + Math.cos(tilt) * cfg.fin.height - 0.02,
+      cfg.fin.z + cfg.fin.sweep * 0.95,
+    );
     detachables.push({ mesh: tip, zone: 'tail' });
   }
 
@@ -996,47 +1147,65 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   canopy.position.set(0, 0.78, cfg.canopy.z);
   const pilot = add(new THREE.SphereGeometry(0.22, 12, 10), darkMat);
   pilot.position.set(0, 0.8, cfg.canopy.z + 0.12);
+  pilot.castShadow = false;
   const visor = add(new THREE.BoxGeometry(0.28, 0.07, 0.05), metalMat);
   visor.position.set(0, 0.83, cfg.canopy.z - 0.12);
+  visor.castShadow = false;
   if (cfg.canopy.framed) {
     const frame = add(new THREE.BoxGeometry(0.04, 0.04, cfg.canopy.sz * 1.35), darkMat);
     frame.position.set(0, 1.0, cfg.canopy.z);
+    frame.castShadow = false;
     const hoop = add(new THREE.TorusGeometry(0.5, 0.03, 4, 14), darkMat);
     hoop.rotation.y = Math.PI / 2;
     hoop.scale.set(1, 0.66, 1);
     hoop.position.set(0, 0.82, cfg.canopy.z + 0.42);
+    hoop.castShadow = false;
   }
   const antenna = add(new THREE.BoxGeometry(0.02, 0.42, 0.02), darkMat);
   antenna.position.set(0, 1.05, cfg.canopy.z + 1.3);
+  antenna.castShadow = false;
   detachables.push({ mesh: antenna, zone: 'fuselage' });
 
   // ---------------------------------------------------------- livery
-  const liveryMat = (color: string) =>
-    new THREE.MeshBasicMaterial({
-      color,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
+  const liveryCache = new Map<string, THREE.MeshBasicMaterial>();
+  const liveryMat = (color: string) => {
+    const key = color.toLowerCase();
+    let mat = liveryCache.get(key);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({
+        color,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      liveryCache.set(key, mat);
+    }
+    return mat;
+  };
+  const queueDecal = (mesh: THREE.Mesh) => {
+    decalMeshes.push(mesh);
+  };
   const decalY = (x: number) => wingTopY(x);
   const decalZ = (x: number) => cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span);
   if (spec.model.decal === 'stripes') {
     for (let i = 0; i < 3; i++) {
       const z = 1.35 + i * 0.36;
       const rad = bodyRadiusAt(cfg.stations, z);
-      const band = add(new THREE.CylinderGeometry(rad.rx * 1.018, rad.rx * 1.018, 0.18, 18, 1, true), liveryMat('#f1f2ee'));
+      const band = add(new THREE.CylinderGeometry(rad.rx * 1.018, rad.rx * 1.018, 0.18, 18, 1, true), liveryMat(i % 2 === 0 ? '#f1f2ee' : '#15191c'));
       band.rotation.x = Math.PI / 2;
       band.scale.z = rad.ry / rad.rx;
       band.position.set(0, rad.y, z);
       band.renderOrder = 3;
+      queueDecal(band);
     }
     for (const side of [-1, 1]) {
       for (let i = 0; i < 2; i++) {
-        const band = add(new THREE.BoxGeometry(0.26, 0.012, 1.25), liveryMat('#f1f2ee'));
+        const band = add(new THREE.BoxGeometry(0.26, 0.012, 1.25), liveryMat(i === 0 ? '#f1f2ee' : '#15191c'));
         band.position.set(side * (2.2 + i * 0.34 + 0.38), wingTopY(2.4) + 0.02, decalZ(2.4) + 0.1);
         band.renderOrder = 3;
+        queueDecal(band);
       }
     }
   } else if (spec.model.decal === 'raf' || spec.model.decal === 'hinomaru') {
@@ -1046,18 +1215,20 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     for (const side of [-1, 1]) {
       const x = 3.0;
       radii.forEach((r, i) => {
-        const c = circleDecal(r, colors[i]);
+        const c = circleDecal(r, liveryMat(colors[i]));
         c.position.set(side * (x + 0.38), decalY(x) + 0.02 + i * 0.006, decalZ(x) + 0.1);
         c.renderOrder = 3;
         g.add(c);
+        queueDecal(c);
       });
       const rad = bodyRadiusAt(cfg.stations, 0.8);
       radii.forEach((r, i) => {
-        const c = circleDecal(r * 0.7, colors[i]);
+        const c = circleDecal(r * 0.7, liveryMat(colors[i]));
         c.rotation.set(0, side * (Math.PI / 2), 0);
         c.position.set(side * rad.rx * 1.02, 0.25, 0.8);
         c.renderOrder = 3;
         g.add(c);
+        queueDecal(c);
       });
     }
   } else if (spec.model.decal === 'star') {
@@ -1068,12 +1239,14 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       wingStar.rotation.set(-Math.PI / 2, 0, 0);
       wingStar.position.set(side * 3.38, decalY(3.0) + 0.02, decalZ(3.0) + 0.1);
       wingStar.renderOrder = 3;
+      queueDecal(wingStar);
       const rad = bodyRadiusAt(cfg.stations, 1.4);
       const sideStar = add(geo, mat);
       sideStar.rotation.set(0, side * (Math.PI / 2), 0);
       sideStar.position.set(side * rad.rx * 1.02, 0.2, 1.4);
       sideStar.scale.setScalar(0.75);
       sideStar.renderOrder = 3;
+      queueDecal(sideStar);
     }
   } else if (spec.model.decal === 'usaf') {
     // US national insignia: blue disc with a white star (and wing bars feel).
@@ -1082,26 +1255,30 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     const wingStarGeo = new THREE.ShapeGeometry(starShape(0.44, 0.18));
     for (const side of [-1, 1]) {
       const x = 3.0;
-      const disc = circleDecal(0.52, '#1b3f8f');
+      const disc = circleDecal(0.52, blueMat);
       disc.position.set(side * (x + 0.38), decalY(x) + 0.02, decalZ(x) + 0.1);
       disc.renderOrder = 3;
       g.add(disc);
+      queueDecal(disc);
       const star = add(wingStarGeo, whiteMat);
       star.rotation.set(-Math.PI / 2, 0, 0);
       star.position.set(side * (x + 0.38), decalY(x) + 0.038, decalZ(x) + 0.1);
       star.renderOrder = 4;
+      queueDecal(star);
       const rad = bodyRadiusAt(cfg.stations, 0.9);
       const sideDisc = new THREE.Mesh(new THREE.CircleGeometry(0.38, 20), blueMat);
       sideDisc.rotation.y = side * (Math.PI / 2);
       sideDisc.position.set(side * rad.rx * 1.02, 0.22, 0.9);
       sideDisc.renderOrder = 3;
       g.add(sideDisc);
+      queueDecal(sideDisc);
       const sideStar = new THREE.Mesh(wingStarGeo, whiteMat);
       sideStar.rotation.y = side * (Math.PI / 2);
       sideStar.position.set(side * rad.rx * 1.038, 0.22, 0.9);
       sideStar.scale.setScalar(0.7);
       sideStar.renderOrder = 4;
       g.add(sideStar);
+      queueDecal(sideStar);
     }
   }
 
@@ -1136,6 +1313,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   const pitot = add(new THREE.CylinderGeometry(0.025, 0.025, 0.9, 5), metalMat);
   pitot.rotation.x = Math.PI / 2;
   pitot.position.set(-(cfg.wing.span + 0.15), wingTopY(cfg.wing.span) - 0.03, cfg.wingPos.z + cfg.wing.sweep - 1.1);
+  pitot.castShadow = false;
   detachables.push({ mesh: pitot, zone: 'wing' });
 
   // Gun barrels: fighters here carried 1-6 muzzles, so the model and the
@@ -1144,14 +1322,14 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   const barrelGeo = new THREE.CylinderGeometry(boxy ? 0.055 : 0.038, boxy ? 0.055 : 0.038, 0.85, 6);
   barrelGeo.rotateX(Math.PI / 2);
   const muzzles: Vec3[] = [];
+  const barrelItems: Array<{ geo: THREE.BufferGeometry; matrix: THREE.Matrix4 }> = [];
   const gunCount = Math.max(1, Math.min(6, spec.guns ?? 1));
   if (isJet) {
     for (let i = 0; i < gunCount; i++) {
       const x = (i - (gunCount - 1) / 2) * 0.5;
       const y = 0.04;
       const z = cfg.stations[0].z + 0.55;
-      const barrel = add(barrelGeo, darkMat);
-      barrel.position.set(x, y, z + 0.35);
+      barrelItems.push({ geo: barrelGeo, matrix: new THREE.Matrix4().makeTranslation(x, y, z + 0.35) });
       muzzles.push([x, y, z - 0.18]);
     }
   } else {
@@ -1163,11 +1341,14 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
         if (x > cfg.wing.span - 0.28) continue;
         const y = wingTopY(x) - 0.02;
         const z = cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span) - 1.1;
-        const barrel = add(barrelGeo, darkMat);
-        barrel.position.set(side * (x + 0.38), y, z);
+        barrelItems.push({ geo: barrelGeo, matrix: new THREE.Matrix4().makeTranslation(side * (x + 0.38), y, z) });
         muzzles.push([side * (x + 0.38), y, z - 0.48]);
       }
     }
+  }
+  if (barrelItems.length) {
+    const barrels = addSkin(mergeTransformed(barrelItems), darkMat);
+    barrels.castShadow = false;
   }
   if (!muzzles.length) muzzles.push([0, -0.2, cfg.stations[0].z]);
   const muzzleBase = muzzles.map((p) => [...p] as Vec3);
@@ -1179,6 +1360,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     const spinner = add(new THREE.ConeGeometry(cfg.cowl ? 0.28 : 0.3, 0.72, 20), accentMat);
     spinner.rotation.x = -Math.PI / 2;
     spinner.position.z = cfg.prop.z + 0.3;
+    spinner.castShadow = false;
     const propGroup = new THREE.Group();
     const bladeShape = new THREE.Shape();
     bladeShape.moveTo(0, 0);
@@ -1187,15 +1369,33 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     bladeShape.quadraticCurveTo(-0.13, 1.1, 0, 0);
     const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.045, bevelEnabled: false, curveSegments: 8 });
     bladeGeo.scale(1, cfg.prop.radius / 2.45, 1);
+    const bladeObj = new THREE.Object3D();
+    bladeObj.rotation.y = 0.16;
+    const bladeItems: Array<{ geo: THREE.BufferGeometry; matrix: THREE.Matrix4 }> = [];
+    const tipItems: Array<{ geo: THREE.BufferGeometry; matrix: THREE.Matrix4 }> = [];
+    const tipGeo = new THREE.BoxGeometry(0.09, 0.16, 0.07);
     for (let i = 0; i < cfg.prop.blades; i++) {
-      const blade = new THREE.Mesh(bladeGeo, darkMat);
-      blade.castShadow = false;
-      blade.rotation.y = 0.16;
-      blade.rotation.z = (i * Math.PI * 2) / cfg.prop.blades;
-      propGroup.add(blade);
+      bladeObj.rotation.z = (i * Math.PI * 2) / cfg.prop.blades;
+      bladeObj.updateMatrix();
+      const bladeMatrix = bladeObj.matrix.clone();
+      bladeItems.push({ geo: bladeGeo, matrix: bladeMatrix });
+      tipItems.push({
+        geo: tipGeo,
+        matrix: bladeMatrix.clone().multiply(new THREE.Matrix4().makeTranslation(0, cfg.prop.radius - 0.06, 0)),
+      });
     }
+    const blades = new THREE.Mesh(mergeTransformed(bladeItems), darkMat);
+    blades.castShadow = false;
+    propGroup.add(blades);
+    const tips = new THREE.Mesh(
+      mergeTransformed(tipItems),
+      new THREE.MeshStandardMaterial({ color: 0xf2c14e, metalness: 0.15, roughness: 0.5, side: THREE.DoubleSide }),
+    );
+    tips.castShadow = false;
+    propGroup.add(tips);
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.2, 10), metalMat);
     hub.rotation.x = Math.PI / 2;
+    hub.castShadow = false;
     propGroup.add(hub);
     const disc = new THREE.Mesh(
       new THREE.CircleGeometry(cfg.prop.radius, 24),
@@ -1400,7 +1600,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     size: number,
     scattered = false,
   ) => {
-    if (holes.children.length >= 150) return;
+    if (holes.children.length >= holeLimit) return;
     const meta = { zone, side: surfaceLocal.x < 0 ? 'L' : 'R' };
     const p = surfaceLocal.clone().addScaledVector(normal, scattered ? 0.014 : 0.018);
     if (holePoints.length < 36) {
@@ -1440,7 +1640,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     holes.add(rim);
 
     // Exposed structure across the larger holes.
-    if (radius > 0.11 && Math.random() < 0.65) {
+    if (!options.lowDetail && radius > 0.11 && Math.random() < 0.65) {
       for (let i = 0; i < 2; i++) {
         const rib = new THREE.Mesh(new THREE.PlaneGeometry(radius * 1.8, radius * 0.14), ribMat);
         rib.position.copy(p).addScaledVector(normal, 0.008);
@@ -1478,7 +1678,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
    * angle.
    */
   const scatterHole = (prefer?: HitZone) => {
-    if (holes.children.length >= 150) return;
+    if (holes.children.length >= holeLimit) return;
     const roll = Math.random();
     const zone: HitZone =
       prefer && Math.random() < 0.15
@@ -1545,7 +1745,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   };
 
   const addHole = (local: Vec3, zone: HitZone, size = 0.11) => {
-    if (holes.children.length >= 150) return;
+    if (holes.children.length >= holeLimit) return;
     // Bullet impacts are never identical: jitter the hit over a wide patch of
     // the airframe skin so repeated fire from one direction does not stack one
     // huge blot on the same square metre.
@@ -1560,8 +1760,8 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     // Fill the airframe out with impacts somewhere else. Even when the exact
     // point is drawn, extra random scars keep the damage readable from the
     // chase camera instead of hiding it all behind the fuselage.
-    if (holes.children.length < 150) scatterHole(zone);
-    if (holes.children.length < 150 && Math.random() < 0.55) scatterHole();
+    if (holes.children.length < holeLimit) scatterHole(zone);
+    if (holes.children.length < holeLimit && Math.random() < (options.lowDetail ? 0.3 : 0.55)) scatterHole();
   };
 
   const detach = (zone: HitZone) => {
@@ -1640,7 +1840,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     g.add(hinge);
     const panel = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), mat);
     panel.position.copy(offset);
-    panel.castShadow = true;
+    panel.castShadow = false;
     hinge.add(panel);
     danglers.push({
       hinge,
@@ -1710,6 +1910,74 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   // aircraft-to-mesh inverse is per mesh; geometries are cloned so shared wing,
   // tail and fin builders can carry their own rest attributes.
   g.updateMatrixWorld(true);
+  const dropDamageSurface = (mesh: THREE.Mesh) => {
+    const at = damageSurfaces.indexOf(mesh);
+    if (at >= 0) damageSurfaces.splice(at, 1);
+  };
+  if (bodyParts.length > 1) {
+    const items = bodyParts.map((m) => {
+      m.updateMatrix();
+      return { geo: m.geometry, matrix: m.matrix };
+    });
+    const merged = addSkin(mergeTransformed(items), bodyMat);
+    for (const m of bodyParts) {
+      g.remove(m);
+      m.geometry.dispose();
+      dropDamageSurface(m);
+      for (let s = skinEntries.length - 1; s >= 0; s--) if (skinEntries[s].mesh === m) skinEntries.splice(s, 1);
+    }
+    damageSurfaces.push(merged);
+  }
+  if (cfg.fin.twin && fins.length > 1) {
+    const items = fins.map((m) => {
+      m.updateMatrix();
+      return { geo: m.geometry, matrix: m.matrix };
+    });
+    const merged = addSkin(mergeTransformed(items), wingMat);
+    for (const m of fins) {
+      g.remove(m);
+      m.geometry.dispose();
+      dropDamageSurface(m);
+      for (let s = skinEntries.length - 1; s >= 0; s--) if (skinEntries[s].mesh === m) skinEntries.splice(s, 1);
+    }
+    fins.length = 0;
+    fins.push(merged);
+    damageSurfaces.push(merged);
+  }
+  // Collapse the static livery and panel-line meshes into one mesh per
+  // material/order. These are all skinned afterwards, so they still follow the
+  // airframe flex while costing a handful of draw calls instead of dozens.
+  const mergeQueued = (meshes: THREE.Mesh[]) => {
+    if (!meshes.length) return;
+    const groups = new Map<string, { mat: THREE.Material; order: number; list: THREE.Mesh[] }>();
+    for (const m of meshes) {
+      m.updateMatrix();
+      const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+      const key = `${mat.uuid}|${m.renderOrder}`;
+      let group = groups.get(key);
+      if (!group) {
+        group = { mat, order: m.renderOrder, list: [] };
+        groups.set(key, group);
+      }
+      group.list.push(m);
+    }
+    const merged: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; order: number }> = [];
+    for (const group of groups.values()) {
+      const geo = mergeTransformed(group.list.map((m) => ({ geo: m.geometry, matrix: m.matrix })));
+      merged.push({ geo, mat: group.mat, order: group.order });
+    }
+    for (const m of meshes) {
+      g.remove(m);
+      m.geometry.dispose();
+    }
+    for (const item of merged) {
+      const mesh = addSkin(item.geo, item.mat);
+      mesh.renderOrder = item.order;
+      mesh.castShadow = false;
+    }
+  };
+  mergeQueued(decalMeshes);
+  mergeQueued(panelMeshes);
   const skins = new Set<THREE.Mesh>();
   {
     const v = new THREE.Vector3();
@@ -1739,6 +2007,14 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       mesh.userData.restToLocal = restToLocal;
       mesh.userData.skin = true;
       mesh.material = makeSkinMaterial(base, restToLocal);
+      if (mesh.userData.matte) {
+        const mat = mesh.material as THREE.MeshPhysicalMaterial;
+        if (mat.isMeshPhysicalMaterial) {
+          mat.roughness = Math.min(0.92, Math.max(mat.roughness, 0.8));
+          mat.clearcoat = 0.05;
+          mat.metalness *= 0.4;
+        }
+      }
       skins.add(mesh);
     }
   }

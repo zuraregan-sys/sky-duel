@@ -1520,7 +1520,7 @@ export class Game {
 
   private rebuildRemoteMesh(r: Remote): PlaneMesh {
     this.world.scene.remove(r.mesh.group);
-    const mesh = createPlaneMesh(planeOf(r.plane));
+    const mesh = createPlaneMesh(planeOf(r.plane), undefined, { lowDetail: true });
     mesh.group.position.copy(r.pos);
     mesh.group.quaternion.copy(r.quat);
     this.world.scene.add(mesh.group);

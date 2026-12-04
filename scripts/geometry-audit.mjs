@@ -160,7 +160,7 @@ function auditWingBuilder(spec, cfg, name) {
           if (cfg.style === 'swept' || cfg.style === 'delta') return x * 0.03;
           if (cfg.style === 'elliptical') return x * 0.035;
           return x * 0.02;
-        })();
+        })() * (cfg.rise ?? 1);
         const rx = Math.max(1e-4, (cfg.thickness * (1 - 0.48 * t)) / 2);
         const rz = Math.max(1e-4, chord / 2);
         const dy = mid[1] - y0;
@@ -190,9 +190,9 @@ function auditWingBuilder(spec, cfg, name) {
 function auditBuilderWinding(spec, cfg) {
   auditBody(spec, cfg);
   auditWingBuilder(spec, cfg.wing, 'wing');
-  const tailCfg = { span: cfg.tail.span, root: cfg.tail.root, tip: cfg.tail.tip, sweep: cfg.tail.sweep, thickness: 0.13, style: 'straight' };
+  const tailCfg = { span: cfg.tail.span, root: cfg.tail.root, tip: cfg.tail.tip, sweep: cfg.tail.sweep, thickness: 0.13, style: 'straight', rise: cfg.tail.rise ?? 1 };
   auditWingBuilder(spec, tailCfg, 'tail');
-  const finCfg = { span: cfg.fin.height, root: cfg.fin.root, tip: cfg.fin.tip, sweep: cfg.fin.sweep, thickness: 0.14, style: 'straight' };
+  const finCfg = { span: cfg.fin.height, root: cfg.fin.root, tip: cfg.fin.tip, sweep: cfg.fin.sweep, thickness: 0.14, style: cfg.fin.round ? 'elliptical' : 'straight' };
   auditWingBuilder(spec, finCfg, 'fin');
 }
 

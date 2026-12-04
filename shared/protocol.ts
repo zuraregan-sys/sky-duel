@@ -37,7 +37,8 @@ export type ServerMsg =
   | { t: 'roster'; players: RosterEntry[] }
   | SnapshotMsg
   | { t: 'shot'; id: string; p: Vec3; d: Vec3; s: number; n?: number }
-  | { t: 'lock'; target: string | null; pct: number; ready: boolean; ammo: number; reason?: string }
+  | { t: 'lock'; target: string | null; pct: number; ready: boolean; ammo: number; reason?: string; lockTime?: number }
+  | { t: 'warn'; from: string; pct: number; ready: boolean; lockTime: number; missile?: boolean }
   | { t: 'msl'; id: string; o: string; target: string; p: Vec3; d: Vec3; s: number; burn: number; seeker: boolean }
   | { t: 'mslend'; id: string; p: Vec3; hit: string | null; water?: boolean }
   | { t: 'dmg'; id: string; hp: number; by: string | null; zone: HitZone; p: Vec3 }

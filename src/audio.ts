@@ -1,4 +1,4 @@
-import type { PlaneKind, WeaponProfile } from '../shared/planes';
+import type { GunSample, PlaneKind, WeaponProfile } from '../shared/planes';
 import type { HitZone } from '../shared/damage';
 
 const SR = 44100;
@@ -13,6 +13,21 @@ const tanhCurve = (amount: number) => {
   }
   return curve;
 };
+
+type LockChannel = 'own' | 'incoming';
+interface LockChannelState {
+  key: string;
+  beepSrc: AudioBufferSourceNode | null;
+  beepGain: GainNode | null;
+  toneSrc: AudioBufferSourceNode | null;
+  toneGain: GainNode | null;
+}
+interface RocketLoop {
+  src: AudioBufferSourceNode;
+  gain: GainNode;
+  pan: StereoPannerNode;
+  filter: BiquadFilterNode;
+}
 
 /**
  * Layered, pre-rendered combat audio. Engine loops and weapon one-shots are
@@ -33,11 +48,19 @@ export class Sound {
     propLoop: null as AudioBuffer | null,
     jetLoop: null as AudioBuffer | null,
     windLoop: null as AudioBuffer | null,
-    guns: [] as AudioBuffer[],
+    guns: { light: null, medium: null, heavy: null, vulcan: null } as Record<GunSample, AudioBuffer | null>,
+    fallbackGuns: [] as AudioBuffer[],
     explosions: [] as AudioBuffer[],
     hits: {} as Record<string, AudioBuffer>,
     hurt: null as AudioBuffer | null,
     reload: null as AudioBuffer | null,
+    lockBeeps: null as AudioBuffer | null,
+    lockTone: null as AudioBuffer | null,
+    missileAlarm: null as AudioBuffer | null,
+    rocketLoop: null as AudioBuffer | null,
+    rocketFire: null as AudioBuffer | null,
+    warLoop: null as AudioBuffer | null,
+    warBoom: null as AudioBuffer | null,
   };
   private ready = false;
 
@@ -51,6 +74,15 @@ export class Sound {
   private stallGain: GainNode | null = null;
   private buffetGain: GainNode | null = null;
   private reloadSrc: AudioBufferSourceNode | null = null;
+
+  private warSrc: AudioBufferSourceNode | null = null;
+  private warGain: GainNode | null = null;
+  private warFilter: BiquadFilterNode | null = null;
+  private lockChannels: Record<LockChannel, LockChannelState> = {
+    own: { key: '', beepSrc: null, beepGain: null, toneSrc: null, toneGain: null },
+    incoming: { key: '', beepSrc: null, beepGain: null, toneSrc: null, toneGain: null },
+  };
+  private rocketLoops = new Map<string, RocketLoop>();
 
   init() {
     if (this.ctx) {
@@ -133,40 +165,156 @@ export class Sound {
     const ctx = this.ctx;
     if (!ctx) return;
     const load = async (file: string) => {
-      const res = await fetch(`/audio/${file}`);
-      if (!res.ok) throw new Error(`${file}: HTTP ${res.status}`);
-      return ctx.decodeAudioData(await res.arrayBuffer());
+      try {
+        const res = await fetch(`/audio/${file}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await ctx.decodeAudioData(await res.arrayBuffer());
+      } catch (err) {
+        console.warn(`[skyduel] audio ${file} unavailable`, err);
+        return null;
+      }
     };
-    const [prop, jet, gun, explosion, impact, reload] = await Promise.all([
-      load('prop-loop.mp3'),
-      load('jet-idle.mp3'),
-      load('gun.mp3'),
-      load('explosion.mp3'),
-      load('impact.mp3'),
-      load('reload.mp3'),
-    ]);
+    const names = [
+      'prop-loop.mp3',
+      'jet-idle.mp3',
+      'gun.mp3',
+      'explosion.mp3',
+      'impact.mp3',
+      'reload.mp3',
+      'gun-light.mp3',
+      'gun-medium.mp3',
+      'gun-heavy.mp3',
+      'gun-vulcan.mp3',
+      'lock-warning.mp3',
+      'lock-tone.mp3',
+      'rocket-loop.mp3',
+      'rocket-fire.mp3',
+      'ambience-war.mp3',
+      'ambience-missile.mp3',
+    ];
+    const files = new Map<string, AudioBuffer | null>();
+    await Promise.all(names.map(async (name) => files.set(name, await load(name))));
+    const get = (name: string) => files.get(name) ?? null;
 
-    this.buffers.propLoop = this.loopify(this.normalize(prop, 0.75));
-    const jetStart = Math.min(3, Math.max(0, jet.duration - 6));
-    const jetLen = Math.min(6, jet.duration - jetStart);
-    this.buffers.jetLoop = this.loopify(this.normalize(this.slice(jet, jetStart, jetLen), 0.72));
-    // The new recording is a single rifle report, not a burst: use the whole
-    // shot with its tail so rapid fire has body instead of a click track.
-    const gunStart = this.onset(gun);
-    const gunLen = Math.min(0.5, gun.duration - gunStart);
-    this.buffers.guns = [this.normalize(this.fadeShot(this.mono(this.slice(gun, gunStart, gunLen))), 0.9)];
-    this.buffers.explosions = [this.normalize(explosion, 0.95)];
-    const ping = this.normalize(impact, 0.85);
-    for (const zone of ['wing', 'engine', 'pilot', 'tail', 'fuselage'] as const) {
-      this.buffers.hits[zone] = ping;
+    const prop = get('prop-loop.mp3');
+    if (prop) this.buffers.propLoop = this.loopify(this.normalize(prop, 0.75));
+    const jet = get('jet-idle.mp3');
+    if (jet) {
+      const jetStart = Math.min(3, Math.max(0, jet.duration - 6));
+      const jetLen = Math.min(6, jet.duration - jetStart);
+      this.buffers.jetLoop = this.loopify(this.normalize(this.slice(jet, jetStart, jetLen), 0.72));
     }
-    this.buffers.hurt = this.normalize(this.slice(explosion, 0, Math.min(0.9, explosion.duration)), 0.85);
-    const reloadStart = this.onset(reload);
-    this.buffers.reload = this.normalize(
-      this.mono(this.slice(reload, reloadStart, reload.duration - reloadStart)),
-      0.9,
-    );
+
+    // One recorded report per weapon family. The old rifle sample is the
+    // fallback if a new recording cannot be decoded.
+    const legacy = get('gun.mp3');
+    const legacyGun = legacy
+      ? this.normalize(this.fadeShot(this.mono(this.slice(legacy, this.onset(legacy), 0.45))), 0.9)
+      : null;
+    const gunFiles: Array<[GunSample, string, number]> = [
+      ['light', 'gun-light.mp3', 0.38],
+      ['medium', 'gun-medium.mp3', 0.55],
+      ['heavy', 'gun-heavy.mp3', 0.9],
+      ['vulcan', 'gun-vulcan.mp3', 0.32],
+    ];
+    for (const [id, file, maxLen] of gunFiles) {
+      const buf = get(file);
+      if (buf) {
+        const start = this.onset(buf);
+        this.buffers.guns[id] = this.normalize(
+          this.fadeShot(this.mono(this.slice(buf, start, Math.min(maxLen, buf.duration - start)))),
+          0.9,
+        );
+      } else {
+        this.buffers.guns[id] = legacyGun;
+      }
+    }
+
+    const explosion = get('explosion.mp3');
+    if (explosion) {
+      this.buffers.explosions = [this.normalize(explosion, 0.95)];
+      this.buffers.hurt = this.normalize(this.slice(explosion, 0, Math.min(0.9, explosion.duration)), 0.85);
+    }
+    const impact = get('impact.mp3');
+    if (impact) {
+      const ping = this.normalize(impact, 0.85);
+      for (const zone of ['wing', 'engine', 'pilot', 'tail', 'fuselage'] as const) {
+        this.buffers.hits[zone] = ping;
+      }
+    }
+    const reload = get('reload.mp3');
+    if (reload) {
+      const reloadStart = this.onset(reload);
+      this.buffers.reload = this.normalize(
+        this.mono(this.slice(reload, reloadStart, reload.duration - reloadStart)),
+        0.9,
+      );
+    }
+
+    // 882940 is an accelerating beep train followed by a steady lock tone.
+    // Split it so the beeps can be time-scaled to the real lock timer and the
+    // steady tone can loop while the target is locked.
+    const warning = get('lock-warning.mp3');
+    if (warning) {
+      const mono = this.mono(warning);
+      this.buffers.lockBeeps = this.fadeShot(this.slice(mono, 0, 2.45));
+      this.buffers.lockTone = this.loopify(this.normalize(this.slice(mono, 2.5, 0.9), 0.85));
+    }
+    const alarm = get('lock-tone.mp3');
+    if (alarm) {
+      const start = this.onset(alarm);
+      this.buffers.missileAlarm = this.normalize(
+        this.fadeShot(this.slice(alarm, start, Math.min(1.6, alarm.duration - start))),
+        0.9,
+      );
+    }
+
+    const rocketLoop = get('rocket-loop.mp3');
+    if (rocketLoop) this.buffers.rocketLoop = this.loopify(this.normalize(rocketLoop, 0.85));
+    const rocketFire = get('rocket-fire.mp3');
+    if (rocketFire) {
+      const start = this.onset(rocketFire);
+      this.buffers.rocketFire = this.normalize(
+        this.fadeShot(this.slice(rocketFire, start, Math.min(2.2, rocketFire.duration - start))),
+        0.9,
+      );
+    }
+
+    const war = get('ambience-war.mp3');
+    if (war) this.buffers.warLoop = this.loopify(this.normalize(war, 0.8));
+    const warBoom = get('ambience-missile.mp3');
+    if (warBoom) {
+      const start = this.onset(warBoom);
+      this.buffers.warBoom = this.normalize(
+        this.fadeShot(this.slice(warBoom, start, Math.min(5, warBoom.duration - start))),
+        0.9,
+      );
+    }
+
+    this.startWarAmbience();
     console.info('[skyduel] CC0 recorded audio loaded');
+  }
+
+  private startWarAmbience() {
+    const ctx = this.ctx;
+    const buf = this.buffers.warLoop;
+    if (!ctx || !buf || !this.master || this.warSrc) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 1500;
+    filter.Q.value = 0.5;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.045;
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    src.start();
+    this.warSrc = src;
+    this.warFilter = filter;
+    this.warGain = gain;
   }
 
   private slice(buf: AudioBuffer, startSec: number, durSec: number): AudioBuffer {
@@ -371,7 +519,7 @@ export class Sound {
       this.buffers.propLoop = prop;
       this.buffers.jetLoop = jet;
       this.buffers.windLoop = wind;
-      this.buffers.guns = guns;
+      this.buffers.fallbackGuns = guns;
       this.buffers.explosions = explosions;
       this.buffers.hits = hits;
       this.buffers.hurt = hurt;
@@ -927,6 +1075,7 @@ export class Sound {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
     const w = weapon ?? {
+      sample: 'light' as GunSample,
       pitch: 1,
       gain: 0.7,
       lowpass: 9500,
@@ -935,7 +1084,7 @@ export class Sound {
       tracer: '#ffffff',
       flash: '#ffffff',
     };
-    const buf = pick(this.buffers.guns);
+    const buf = this.buffers.guns[w.sample] ?? this.buffers.guns.light ?? pick(this.buffers.fallbackGuns);
     if (!buf) return;
     // Weapon fire is mixed well under explosions and impacts; the per-plane
     // gain trim keeps light machine guns and heavy cannons balanced.
@@ -1010,6 +1159,187 @@ export class Sound {
       // already ended
     }
     this.reloadSrc = null;
+  }
+
+  /**
+   * Shared lock warning. `own` is the seeker cue for the attacker, `incoming`
+   * is the louder warning for the aircraft being locked.
+   */
+  lockWarning(channel: LockChannel, active: boolean, ready = false, pct = 0, lockTime = 2.2, key = '') {
+    const ctx = this.ctx;
+    if (!this.ready || !ctx || !this.master) return;
+    const ch = this.lockChannels[channel];
+    const gain = channel === 'incoming' ? 0.15 : 0.09;
+    if (!active) {
+      this.stopLockChannel(ch);
+      ch.key = '';
+      return;
+    }
+    if (ch.key !== key) {
+      this.stopLockChannel(ch);
+      ch.key = key;
+    }
+    if (ready) {
+      if (ch.beepSrc) this.stopLockBeeps(ch);
+      if (!ch.toneSrc) this.startLockTone(ch, gain * 0.82);
+    } else {
+      if (ch.toneSrc) this.stopLockTone(ch);
+      if (!ch.beepSrc) this.startLockBeeps(ch, gain, pct, lockTime);
+    }
+  }
+
+  private startLockBeeps(ch: LockChannelState, gain: number, pct: number, lockTime: number) {
+    const ctx = this.ctx;
+    const buf = this.buffers.lockBeeps;
+    if (!ctx || !buf || !this.master) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    // Beeps accelerate through the seeker's real lock timer, so the last beep
+    // lands on lock acquisition regardless of rear/all-aspect lock time.
+    src.playbackRate.value = clamp(buf.duration / Math.max(0.45, lockTime), 0.55, 4);
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g);
+    g.connect(this.master);
+    ch.beepSrc = src;
+    ch.beepGain = g;
+    src.onended = () => {
+      if (ch.beepSrc === src) ch.beepSrc = null;
+    };
+    src.start(ctx.currentTime, clamp(pct, 0, 0.98) * buf.duration);
+  }
+
+  private stopLockBeeps(ch: LockChannelState) {
+    const ctx = this.ctx;
+    if (ch.beepGain && ctx) ch.beepGain.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
+    if (ch.beepSrc) {
+      try {
+        ch.beepSrc.stop((ctx?.currentTime ?? 0) + 0.03);
+      } catch {
+        // already ended
+      }
+    }
+    ch.beepSrc = null;
+    ch.beepGain = null;
+  }
+
+  private startLockTone(ch: LockChannelState, gain: number) {
+    const ctx = this.ctx;
+    const buf = this.buffers.lockTone;
+    if (!ctx || !buf || !this.master) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    g.gain.setTargetAtTime(gain, ctx.currentTime, 0.04);
+    src.connect(g);
+    g.connect(this.master);
+    src.start();
+    ch.toneSrc = src;
+    ch.toneGain = g;
+  }
+
+  private stopLockTone(ch: LockChannelState) {
+    const ctx = this.ctx;
+    if (ch.toneGain && ctx) ch.toneGain.gain.setTargetAtTime(0, ctx.currentTime, 0.05);
+    if (ch.toneSrc) {
+      try {
+        ch.toneSrc.stop((ctx?.currentTime ?? 0) + 0.2);
+      } catch {
+        // already ended
+      }
+    }
+    ch.toneSrc = null;
+    ch.toneGain = null;
+  }
+
+  private stopLockChannel(ch: LockChannelState) {
+    this.stopLockBeeps(ch);
+    this.stopLockTone(ch);
+  }
+
+  stopLockWarnings() {
+    for (const channel of ['own', 'incoming'] as LockChannel[]) {
+      this.stopLockChannel(this.lockChannels[channel]);
+      this.lockChannels[channel].key = '';
+    }
+  }
+
+  /** Short warning played when a missile actually leaves the rail at you. */
+  missileAlarm() {
+    if (!this.ready) return;
+    this.playBuffer(this.buffers.missileAlarm, { gain: 0.22, lowpass: 9500, reverb: 0.12 });
+  }
+
+  /** Occasional distant war rumble, panned somewhere across the horizon. */
+  warBoom(pan = 0) {
+    if (!this.ready) return;
+    this.playBuffer(this.buffers.warBoom, {
+      gain: 0.14 + Math.random() * 0.06,
+      pan,
+      delay: Math.random() * 0.5,
+      lowpass: 2600,
+      reverb: 0.22,
+    });
+  }
+
+  rocketLaunch(pan = 0, dist = 0, own = true) {
+    if (!this.ready) return;
+    const vol = own ? 0.34 : clamp(0.38 / (1 + dist / 320), 0.015, 0.32);
+    this.playBuffer(this.buffers.rocketFire, {
+      gain: vol,
+      pan,
+      delay: own ? 0 : Math.min(0.7, dist / 343),
+      lowpass: own ? 12000 : clamp(8000 / (1 + dist / 500), 500, 8000),
+      reverb: 0.2,
+    });
+  }
+
+  /** Continuous rocket-motor loop, spatialised and updated as the missile moves. */
+  rocketMotor(id: string, active: boolean, pan = 0, dist = 0, own = false) {
+    const ctx = this.ctx;
+    if (!this.ready || !ctx || !this.master) return;
+    const existing = this.rocketLoops.get(id);
+    if (!active) {
+      if (existing) {
+        existing.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.06);
+        try {
+          existing.src.stop(ctx.currentTime + 0.3);
+        } catch {
+          // already ended
+        }
+        this.rocketLoops.delete(id);
+      }
+      return;
+    }
+    const buf = this.buffers.rocketLoop;
+    if (!buf) return;
+    const vol = own ? 0.15 : clamp(0.17 / (1 + dist / 260), 0.004, 0.15);
+    const lowpass = own ? 2400 : clamp(2400 / (1 + dist / 400), 350, 2400);
+    if (!existing) {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = lowpass;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = clamp(pan, -1, 1);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(panner);
+      panner.connect(this.master);
+      src.start(ctx.currentTime, Math.random() * buf.duration);
+      gain.gain.setTargetAtTime(vol, ctx.currentTime, 0.05);
+      this.rocketLoops.set(id, { src, gain, pan: panner, filter });
+    } else {
+      existing.gain.gain.setTargetAtTime(vol, ctx.currentTime, 0.08);
+      existing.pan.pan.setTargetAtTime(clamp(pan, -1, 1), ctx.currentTime, 0.08);
+      existing.filter.frequency.setTargetAtTime(lowpass, ctx.currentTime, 0.1);
+    }
   }
 
   splash(power = 1, pan = 0, dist = 0) {

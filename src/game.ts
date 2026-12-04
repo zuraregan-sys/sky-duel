@@ -262,6 +262,10 @@ export class Game {
   private lockState = { target: '', pct: 0, ready: false, ammo: 0, reason: '' };
   private lastLockRequest = 0;
   private lastLockTarget = '';
+  private lastWarnAt = 0;
+  private incomingLockWarned = false;
+  private lastMissileAlarmAt = 0;
+  private nextWarBoom = 0;
   private bulletGeo = new THREE.BoxGeometry(0.26, 0.26, 9);
   private bulletGlowGeo = new THREE.BoxGeometry(0.72, 0.72, 19);
   private tracerCache = new Map<
@@ -602,6 +606,17 @@ export class Game {
         this.lockState.ready = m.ready;
         this.lockState.ammo = m.ammo;
         this.lockState.reason = m.reason || '';
+        this.sound.lockWarning(
+          'own',
+          !!m.target,
+          m.ready,
+          m.pct,
+          m.lockTime ?? 2.2,
+          m.target || '',
+        );
+        break;
+      case 'warn':
+        this.onLockWarning(m);
         break;
       case 'msl':
         this.onMissileUpdate(m);
@@ -850,6 +865,7 @@ export class Game {
     this.ui.setStall(0);
     this.sound.setStall(false);
     this.sound.stopReload();
+    this.sound.stopLockWarnings();
     this.ui.updateRespawn(RESPAWN_MS / 1000);
     if (reason === 'crash') {
       const now = performance.now();
@@ -896,6 +912,7 @@ export class Game {
     this.reloading = false;
     this.sound.setStall(false);
     this.sound.stopReload();
+    this.sound.stopLockWarnings();
     this.ui.setStall(0);
     this.ui.setCrosshairMsg(null);
     this.ui.setCrosshair(0, 0, false);
@@ -1156,8 +1173,32 @@ export class Game {
     if (shotDist < 1400) this.sound.gun(false, pan, shotDist, spec.weapon);
   }
 
+  private onLockWarning(m: Extract<ServerMsg, { t: 'warn' }>) {
+    if (m.missile) {
+      const now = performance.now();
+      if (now - this.lastMissileAlarmAt > 900) {
+        this.lastMissileAlarmAt = now;
+        this.lastWarnAt = 0;
+        this.incomingLockWarned = false;
+        this.sound.lockWarning('incoming', false);
+        this.sound.missileAlarm();
+        this.ui.toast('MISSILE INBOUND', 'Break the lock — beam it or drag it into terrain.', 'bad');
+      }
+      return;
+    }
+    this.lastWarnAt = performance.now();
+    this.sound.lockWarning('incoming', true, m.ready, m.pct, m.lockTime, `in-${m.from}`);
+    if (m.ready && !this.incomingLockWarned) {
+      this.incomingLockWarned = true;
+      this.ui.toast('MISSILE LOCK', 'An enemy has you locked. Break now.', 'bad');
+    } else if (!m.ready) {
+      this.incomingLockWarned = false;
+    }
+  }
+
   private createMissileVisual(m: Extract<ServerMsg, { t: 'msl' }>): MissileVisual {
     const group = new THREE.Group();
+    group.scale.setScalar(1.6);
     const bodyMat = new THREE.MeshStandardMaterial({ color: 0xe4edf2, metalness: 0.55, roughness: 0.34 });
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x222a30, metalness: 0.4, roughness: 0.55 });
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.8, 10), bodyMat);
@@ -1176,17 +1217,50 @@ export class Game {
       group.add(canard);
     }
     const flame = new THREE.Mesh(
-      new THREE.ConeGeometry(0.19, 2.0, 10, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xffc46b, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }),
+      new THREE.ConeGeometry(0.24, 2.6, 10, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xffc46b, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
     flame.rotation.x = Math.PI / 2;
-    flame.position.z = 1.5;
+    flame.position.z = 1.7;
     group.add(flame);
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.fireTex,
+        color: 0xffc27a,
+        transparent: true,
+        opacity: 0.8,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    glow.scale.setScalar(1.35);
+    glow.material.opacity = 0.45;
+    glow.position.z = 1.2;
+    group.add(glow);
     const pos = new THREE.Vector3(m.p[0], m.p[1], m.p[2]);
     const dir = new THREE.Vector3(m.d[0], m.d[1], m.d[2]).normalize();
     group.position.copy(pos);
     group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
     this.world.scene.add(group);
+    const own = m.o === this.myId;
+    if (m.burn > 0) {
+      const { pan, dist } = this.soundPos(m.p);
+      this.sound.rocketLaunch(pan, dist, own);
+      this.muzzleAt(m.p, '#ffd39a');
+      for (let i = 0; i < 4; i++) {
+        this.addParticle(
+          pos.clone(),
+          new THREE.Vector3((Math.random() - 0.5) * 9, -1 + Math.random() * 4, (Math.random() - 0.5) * 9),
+          0.9 + Math.random() * 0.6,
+          0.8,
+          5 + Math.random() * 3,
+          this.smokeTex,
+          false,
+          0x9a9d9f,
+          0.4,
+        );
+      }
+    }
     const visual: MissileVisual = {
       id: m.id,
       group,
@@ -1210,29 +1284,32 @@ export class Game {
     visual.burn = m.burn;
     visual.group.position.copy(visual.pos);
     visual.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), visual.dir);
+    const { pan, dist } = this.soundPos(m.p);
+    this.sound.rocketMotor(m.id, m.burn > 0, pan, dist, m.o === this.myId);
     const flameMat = visual.flame.material as THREE.MeshBasicMaterial;
     const boost = m.burn > 0 ? 1 : 0.25;
-    flameMat.opacity = 0.25 + boost * 0.5;
-    visual.flame.scale.set(1, 1, 0.5 + boost * (0.6 + m.s / 900));
+    flameMat.opacity = 0.3 + boost * 0.55;
+    visual.flame.scale.set(1, 1, 0.6 + boost * (0.75 + m.s / 900));
     const now = performance.now();
-    if (now - visual.lastTrail > 65) {
+    if (now - visual.lastTrail > 55) {
       visual.lastTrail = now;
       this.addParticle(
         visual.pos.clone(),
         new THREE.Vector3(0, 1.2, 0),
-        0.8 + Math.random() * 0.5,
-        0.4,
-        4 + Math.random() * 2,
+        0.9 + Math.random() * 0.6,
+        0.55,
+        5 + Math.random() * 2,
         this.smokeTex,
         false,
         0x55595d,
-        0.38,
+        0.46,
       );
     }
   }
 
   private onMissileEnd(m: Extract<ServerMsg, { t: 'mslend' }>) {
     const visual = this.missileVisuals.get(m.id);
+    this.sound.rocketMotor(m.id, false);
     if (visual) {
       this.world.scene.remove(visual.group);
       visual.group.traverse((obj) => {
@@ -2490,6 +2567,20 @@ export class Game {
   private loop(now: number) {
     const dt = clamp((now - this.lastFrame) / 1000, 0.001, 0.05);
     this.lastFrame = now;
+
+    if (this.mode === 'playing') {
+      if (!this.nextWarBoom) {
+        this.nextWarBoom = now + 8000 + Math.random() * 9000;
+      } else if (now > this.nextWarBoom) {
+        this.nextWarBoom = now + 14000 + Math.random() * 22000;
+        this.sound.warBoom(Math.random() * 1.6 - 0.8);
+      }
+    }
+    if (this.lastWarnAt && now - this.lastWarnAt > 450) {
+      this.lastWarnAt = 0;
+      this.incomingLockWarned = false;
+      this.sound.lockWarning('incoming', false);
+    }
 
     if (this.mode === 'menu' && (this.ui.state === 'menu' || this.ui.state === 'hangar')) {
       this.updateMenu(dt);

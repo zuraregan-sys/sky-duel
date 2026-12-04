@@ -43,6 +43,7 @@ const MAX_PLAYERS = 12;
 const WORLD_RADIUS = 6500;
 const BOT_NAMES = ['VULTURE', 'MAVERICK', 'ROOK', 'KESTREL', 'GHOST', 'COBRA', 'JACKAL', 'ONYX'];
 const BOT_PLANES = ['mustang', 'spitfire', 'zero', 'corsair', 'sabre'];
+const BATTLE_SIZE = 9;
 const MISSILE_MIN_RANGE = 250;
 const MISSILE_MAX_RANGE = 1750;
 const MISSILE_BOOST = 3.6;
@@ -60,6 +61,13 @@ interface BotState {
   aimErrorAt: number;
   breakUntil: number;
   breakDir: Vec3;
+  breakReadyAt: number;
+  /** 0..1 preference for hunting humans instead of other bots. */
+  humanFocus: number;
+  extendUntil: number;
+  extendDir: Vec3;
+  extendNext: number;
+  speedBias: number;
 }
 
 interface Missile {
@@ -73,6 +81,25 @@ interface Missile {
   age: number;
   seeker: boolean;
 }
+
+const makeBotState = (q: Quat): BotState => ({
+  dir: qForward(q),
+  bank: 0,
+  phase: Math.random() * Math.PI * 2,
+  fireCd: 0,
+  targetId: '',
+  retargetAt: 0,
+  aimError: [0, 0, 0],
+  aimErrorAt: 0,
+  breakUntil: 0,
+  breakDir: [0, 0, 0],
+  breakReadyAt: 0,
+  humanFocus: Math.random() < 0.35 ? rnd(0.45, 0.85) : rnd(0.05, 0.3),
+  extendUntil: 0,
+  extendDir: [0, 0, -1],
+  extendNext: rnd(4000, 9000),
+  speedBias: rnd(0.72, 0.96),
+});
 
 interface Player {
   id: string;
@@ -515,7 +542,18 @@ export class Arena {
       ready: p.lockReady,
       ammo: p.missilesLeft,
       reason: '',
+      lockTime: check.lockTime,
     });
+    const targetWs = this.playerSocket.get(target.id);
+    if (targetWs) {
+      this.send(targetWs, {
+        t: 'warn',
+        from: p.id,
+        pct,
+        ready: p.lockReady,
+        lockTime: check.lockTime,
+      });
+    }
   }
 
   private onLockRequest(ws: WebSocket, m: any) {
@@ -595,6 +633,19 @@ export class Arena {
     p.lockReady = false;
     this.sendLock(p);
     this.broadcast({ t: 'msl', id: missile.id, o: p.id, target: target.id, p: pos, d: dir, s: missile.speed, burn: missile.burn, seeker: missile.seeker });
+    if (!dud) {
+      const targetWs = this.playerSocket.get(target.id);
+      if (targetWs) {
+        this.send(targetWs, {
+          t: 'warn',
+          from: p.id,
+          pct: 1,
+          ready: true,
+          lockTime: 0,
+          missile: true,
+        });
+      }
+    }
     this.send(ws, {
       t: 'notice',
       text: overG
@@ -911,18 +962,7 @@ export class Arena {
     p.gLoad = 0;
     p.lastMissileAt = 0;
     if (p.bot) {
-      p.botState = {
-        dir: qForward(q),
-        bank: 0,
-        phase: Math.random() * Math.PI * 2,
-        fireCd: 0,
-        targetId: '',
-        retargetAt: 0,
-        aimError: [0, 0, 0],
-        aimErrorAt: 0,
-        breakUntil: 0,
-        breakDir: [0, 0, 0],
-      };
+      p.botState = makeBotState(q);
     }
     this.broadcast({ t: 'sys', id: p.id, sys: p.systems });
     const ws = this.playerSocket.get(p.id);
@@ -953,9 +993,9 @@ export class Arena {
 
   private balanceBots() {
     const humans = [...this.players.values()].filter((p) => !p.bot).length;
-    // Bots are filler only: three at an empty table, then one leaves for every
-    // human who joins. With three or more players the arena is all-human.
-    const desired = clamp(3 - humans, 0, 3);
+    // Keep a full battle in the air: one human still gets eight wingmen and
+    // opponents, and the bots leave as more humans join.
+    const desired = clamp(BATTLE_SIZE - humans, 0, BATTLE_SIZE);
     const bots = [...this.players.values()].filter((p) => p.bot);
     if (bots.length > desired) {
       for (let i = desired; i < bots.length; i++) this.players.delete(bots[i].id);
@@ -1003,18 +1043,7 @@ export class Arena {
       lockReady: false,
       gLoad: 0,
       lastMissileAt: 0,
-      botState: {
-        dir: qForward(q),
-        bank: 0,
-        phase: Math.random() * Math.PI * 2,
-        fireCd: 0,
-        targetId: '',
-        retargetAt: 0,
-        aimError: [0, 0, 0],
-        aimErrorAt: 0,
-        breakUntil: 0,
-        breakDir: [0, 0, 0],
-      },
+      botState: makeBotState(q),
     };
     this.players.set(id, p);
     this.broadcastRoster();
@@ -1024,31 +1053,31 @@ export class Arena {
     const bs = p.botState!;
     if (bs.targetId && now < bs.retargetAt) {
       const current = this.players.get(bs.targetId);
-      if (current && current.alive && dist(current.pos, p.pos) < 2400) return current;
+      if (current && current.alive && dist(current.pos, p.pos) < 2600) return current;
     }
-    bs.retargetAt = now + rnd(2400, 4200);
-    const humans: Player[] = [];
-    const bots: Player[] = [];
+    bs.retargetAt = now + rnd(1800, 3600);
+    let best: Player | null = null;
+    let bestScore = Infinity;
     for (const q of this.players.values()) {
       if (q.id === p.id || !q.alive) continue;
       const d = dist(q.pos, p.pos);
-      if (d > 2300) continue;
-      (q.bot ? bots : humans).push(q);
-    }
-    let target: Player | null = null;
-    if (humans.length) {
-      humans.sort((a, b) => dist(a.pos, p.pos) - dist(b.pos, p.pos));
-      target = humans[0];
-      if (bots.length && Math.random() < 0.3) {
-        bots.sort((a, b) => dist(a.pos, p.pos) - dist(b.pos, p.pos));
-        if (dist(bots[0].pos, p.pos) < 1400) target = bots[0];
+      if (d > 2600) continue;
+      let crowd = 0;
+      for (const b of this.players.values()) {
+        if (b.bot && b.id !== p.id && b.botState?.targetId === q.id) crowd++;
       }
-    } else if (bots.length) {
-      bots.sort((a, b) => dist(a.pos, p.pos) - dist(b.pos, p.pos));
-      target = bots[0];
+      // Each bot has its own hunger for human targets. The crowd penalty spreads
+      // the pack across the battle so the player is not permanently 1v8.
+      const humanPenalty = q.bot ? 0 : (1 - bs.humanFocus) * 1500;
+      const crowdPenalty = crowd * (q.bot ? 850 : 1200);
+      const score = d + humanPenalty + crowdPenalty + Math.random() * 500;
+      if (score < bestScore) {
+        bestScore = score;
+        best = q;
+      }
     }
-    bs.targetId = target ? target.id : '';
-    return target;
+    bs.targetId = best ? best.id : '';
+    return best;
   }
 
   private zoneOffset(target: Player, zone: HitZone): Vec3 {
@@ -1076,7 +1105,7 @@ export class Arena {
     // Bots deliberately never land cockpit kills; only players snipe pilots.
     const local = this.zoneOffset(target, zone);
     const point = add(target.pos, qRotate(target.q, local));
-    this.broadcast({ t: 'shot', id: p.id, p: p.pos, d: qForward(p.q), s: p.speed });
+    this.broadcast({ t: 'shot', id: p.id, p: p.pos, d: qForward(p.q), s: p.speed, n: Math.min(6, spec.guns) });
     if (Math.random() < 0.3) {
       this.damage(target, spec.dmg * spec.fireRate * 0.055, p, now, zone, point);
     }
@@ -1087,14 +1116,26 @@ export class Arena {
     const bs = p.botState!;
     const target = this.pickBotTarget(p, now);
 
+    // Occasionally extend straight and level. This gives a pursuing pilot a
+    // real rear-aspect window instead of an endlessly turning target.
+    if (now > bs.extendUntil && now > bs.extendNext) {
+      bs.extendNext = now + rnd(6500, 14000);
+      if (Math.random() < 0.45) {
+        bs.extendUntil = now + rnd(900, 2200);
+        bs.extendDir = norm([bs.dir[0], 0.04 + Math.random() * 0.12, bs.dir[2]]);
+      }
+    }
+
     let desired: Vec3;
-    if (target) {
+    if (now < bs.extendUntil) {
+      desired = bs.extendDir;
+    } else if (target) {
       const d = dist(target.pos, p.pos);
       // Lead the target, then intentionally smear the aim so fights feel fair.
       const lead = Math.min(1.2, d / spec.bulletSpeed) * target.speed * 0.75;
       if (now > bs.aimErrorAt) {
         bs.aimErrorAt = now + rnd(1300, 2400);
-        const mag = rnd(12, 46);
+        const mag = rnd(14, 52);
         bs.aimError = [rnd(-mag, mag), rnd(-mag * 0.5, mag * 0.5), rnd(-mag, mag)];
       }
       const aim = add(add(target.pos, scale(qForward(target.q), lead)), bs.aimError);
@@ -1106,12 +1147,27 @@ export class Arena {
       desired = norm(sub([Math.cos(ang) * 1100, 470 + Math.sin(ang * 1.7) * 140, Math.sin(ang) * 1100], p.pos));
     }
 
-    // Defensive break when a human is glued to their six.
-    if (target && !target.bot && dist(target.pos, p.pos) < 380) {
-      const toHuman = norm(sub(target.pos, p.pos));
-      if (dot(qForward(p.q), toHuman) < -0.15) {
-        bs.breakUntil = now + 1500;
-        bs.breakDir = norm([cross(qForward(p.q), [0, 1, 0])[0], -0.35, cross(qForward(p.q), [0, 1, 0])[2]]);
+    // Under attack from behind, sometimes run straight or break. The random
+    // choice and cooldown keep the behaviour readable and far from perfect.
+    if (target && now > bs.breakReadyAt) {
+      const d = dist(target.pos, p.pos);
+      if (d < 430) {
+        const toTarget = norm(sub(target.pos, p.pos));
+        if (dot(qForward(p.q), toTarget) < -0.1) {
+          bs.breakReadyAt = now + rnd(2800, 5600);
+          if (Math.random() < 0.5) {
+            bs.extendUntil = now + rnd(900, 1800);
+            bs.extendDir = norm([bs.dir[0] + rnd(-0.1, 0.1), 0.05, bs.dir[2] + rnd(-0.1, 0.1)]);
+          } else {
+            bs.breakUntil = now + rnd(900, 1500);
+            const side = Math.random() < 0.5 ? -1 : 1;
+            bs.breakDir = norm([
+              cross(qForward(p.q), [0, 1, 0])[0] * side,
+              -0.3,
+              cross(qForward(p.q), [0, 1, 0])[2] * side,
+            ]);
+          }
+        }
       }
     }
     if (now < bs.breakUntil) desired = bs.breakDir;
@@ -1133,7 +1189,7 @@ export class Arena {
     bs.bank += (bankTarget - bs.bank) * Math.min(1, dt * 4);
     bs.dir = newDir;
     p.q = qLookDir(newDir, bs.bank);
-    const targetSpeed = spec.speed * (now < bs.breakUntil ? 0.95 : 0.8);
+    const targetSpeed = spec.speed * (now < bs.breakUntil ? 0.98 : now < bs.extendUntil ? 0.96 : bs.speedBias);
     p.speed += (targetSpeed - p.speed) * Math.min(1, dt * 1.1);
     p.pos = add(p.pos, scale(newDir, p.speed * dt));
     if (p.pos[1] < 80) {
@@ -1141,7 +1197,7 @@ export class Arena {
       bs.dir = norm([bs.dir[0], 0.28, bs.dir[2]]);
     }
 
-    if (target) {
+    if (target && now >= bs.extendUntil) {
       const d = dist(target.pos, p.pos);
       const to = norm(sub(target.pos, p.pos));
       if (d < 640 && now >= bs.fireCd && dot(newDir, to) > 0.965) {

@@ -2,6 +2,7 @@ export type PlaneKind = 'prop' | 'jet';
 export type WingStyle = 'straight' | 'elliptical' | 'gull' | 'swept' | 'delta';
 export type TailStyle = 'single' | 'twin';
 export type DecalStyle = 'stripes' | 'raf' | 'hinomaru' | 'star' | 'usaf' | 'none';
+export type GunSample = 'light' | 'medium' | 'heavy' | 'vulcan';
 
 export interface PlaneModel {
   kind: PlaneKind;
@@ -14,6 +15,8 @@ export interface PlaneModel {
 }
 
 export interface WeaponProfile {
+  /** Which recorded weapon report this airframe fires. */
+  sample: GunSample;
   /** Pitch multiplier relative to the base recorded shot. */
   pitch: number;
   /** Loudness trim. */
@@ -87,7 +90,7 @@ export const PLANES: PlaneSpec[] = [
     missileLabel: '',
     guns: 6,
     gunLabel: '6 x .50 CAL',
-    weapon: { pitch: 1.08, gain: 0.62, lowpass: 11500, highpass: 900, body: 0.35, tracer: '#ffe6a3', flash: '#ffd36e' },
+    weapon: { sample: 'light', pitch: 1.08, gain: 0.62, lowpass: 11500, highpass: 900, body: 0.35, tracer: '#ffe6a3', flash: '#ffd36e' },
     bulletSpeed: 430,
     stall: 0.34,
     body: '#d9dee3',
@@ -115,7 +118,7 @@ export const PLANES: PlaneSpec[] = [
     missileLabel: '',
     guns: 6,
     gunLabel: '2 x 20MM + 4 x .303',
-    weapon: { pitch: 0.86, gain: 0.8, lowpass: 7600, highpass: 380, body: 0.72, tracer: '#ffc76a', flash: '#ffb04a' },
+    weapon: { sample: 'medium', pitch: 0.86, gain: 0.8, lowpass: 7600, highpass: 380, body: 0.72, tracer: '#ffc76a', flash: '#ffb04a' },
     bulletSpeed: 440,
     stall: 0.33,
     body: '#6f7c4c',
@@ -143,7 +146,7 @@ export const PLANES: PlaneSpec[] = [
     missileLabel: '',
     guns: 4,
     gunLabel: '2 x 20MM + 2 x 7.7MM',
-    weapon: { pitch: 1.0, gain: 0.72, lowpass: 8800, highpass: 620, body: 0.5, tracer: '#ffb3c7', flash: '#ff9b8a' },
+    weapon: { sample: 'medium', pitch: 1.0, gain: 0.72, lowpass: 8800, highpass: 620, body: 0.5, tracer: '#ffb3c7', flash: '#ff9b8a' },
     bulletSpeed: 450,
     stall: 0.32,
     body: '#d6cfba',
@@ -171,7 +174,7 @@ export const PLANES: PlaneSpec[] = [
     missileLabel: '',
     guns: 6,
     gunLabel: '6 x .50 CAL',
-    weapon: { pitch: 0.92, gain: 0.8, lowpass: 6900, highpass: 340, body: 0.82, tracer: '#ffcf78', flash: '#ffb452' },
+    weapon: { sample: 'light', pitch: 0.92, gain: 0.8, lowpass: 6900, highpass: 340, body: 0.82, tracer: '#ffcf78', flash: '#ffb452' },
     bulletSpeed: 460,
     stall: 0.32,
     body: '#2f4266',
@@ -199,7 +202,7 @@ export const PLANES: PlaneSpec[] = [
     missileLabel: '',
     guns: 6,
     gunLabel: '6 x .50 CAL',
-    weapon: { pitch: 1.2, gain: 0.62, lowpass: 10500, highpass: 1300, body: 0.3, tracer: '#dff4ff', flash: '#c9e8ff' },
+    weapon: { sample: 'light', pitch: 1.2, gain: 0.62, lowpass: 10500, highpass: 1300, body: 0.3, tracer: '#dff4ff', flash: '#c9e8ff' },
     bulletSpeed: 480,
     stall: 0.31,
     body: '#cdd6dd',
@@ -227,7 +230,7 @@ export const PLANES: PlaneSpec[] = [
     missileLabel: '',
     guns: 3,
     gunLabel: '1 x 37MM + 2 x 23MM',
-    weapon: { pitch: 0.6, gain: 1.0, lowpass: 4600, highpass: 160, body: 1.0, tracer: '#ff9440', flash: '#ff7f2e' },
+    weapon: { sample: 'heavy', pitch: 0.72, gain: 1.0, lowpass: 4600, highpass: 160, body: 1.0, tracer: '#ff9440', flash: '#ff7f2e' },
     bulletSpeed: 495,
     stall: 0.31,
     body: '#b9c2c8',
@@ -255,7 +258,7 @@ export const PLANES: PlaneSpec[] = [
     missileLabel: '2 x AIM-9 SIDEWINDER',
     guns: 1,
     gunLabel: '1 x 20MM VULCAN',
-    weapon: { pitch: 1.05, gain: 0.58, lowpass: 9200, highpass: 950, body: 0.4, tracer: '#a8ffcf', flash: '#c2ffdc' },
+    weapon: { sample: 'vulcan', pitch: 1.05, gain: 0.58, lowpass: 9200, highpass: 950, body: 0.4, tracer: '#a8ffcf', flash: '#c2ffdc' },
     bulletSpeed: 510,
     stall: 0.30,
     body: '#5d6752',
@@ -283,7 +286,7 @@ export const PLANES: PlaneSpec[] = [
     missileLabel: '2 x AIM-9X SIDEWINDER',
     guns: 1,
     gunLabel: '1 x 20MM VULCAN',
-    weapon: { pitch: 1.26, gain: 0.54, lowpass: 11000, highpass: 1500, body: 0.26, tracer: '#a6e4ff', flash: '#9fdcff' },
+    weapon: { sample: 'vulcan', pitch: 1.26, gain: 0.54, lowpass: 11000, highpass: 1500, body: 0.26, tracer: '#a6e4ff', flash: '#9fdcff' },
     bulletSpeed: 525,
     stall: 0.30,
     body: '#7d858e',

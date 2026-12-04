@@ -110,9 +110,9 @@ async function main() {
   const botCount = lastPl.filter((p) => p[0].startsWith('bot-')).length;
   const humanCount = lastPl.length - botCount;
   check(
-    'bots fill empty slots only',
-    botCount === Math.max(0, 3 - humanCount),
-    `${botCount} bots / ${humanCount} players`,
+    'arena maintains battle size',
+    botCount + humanCount === 9,
+    `${humanCount} humans / ${botCount} bots`,
   );
 
   at('line up');

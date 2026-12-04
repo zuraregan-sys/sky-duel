@@ -13,6 +13,19 @@ export interface PlaneModel {
   decal: DecalStyle;
 }
 
+export interface WeaponProfile {
+  /** Pitch multiplier relative to the base recorded shot. */
+  pitch: number;
+  /** Loudness trim. */
+  gain: number;
+  lowpass: number;
+  highpass: number;
+  /** Low-frequency pressure-layer gain. */
+  body: number;
+  tracer: string;
+  flash: string;
+}
+
 export interface PlaneSpec {
   id: string;
   name: string;
@@ -42,6 +55,8 @@ export interface PlaneSpec {
   guns: number;
   /** Human-readable armament, e.g. "6 x .50 CAL". */
   gunLabel: string;
+  /** Per-aircraft acoustic and visual weapon signature. */
+  weapon: WeaponProfile;
   bulletSpeed: number;
   /** Speed below which lift collapses, as a fraction of top speed. */
   stall: number;
@@ -64,14 +79,15 @@ export const PLANES: PlaneSpec[] = [
     accel: 47,
     turn: 1.45,
     hp: 105,
-    dmg: 9.5,
-    fireRate: 6,
-    ammo: 90,
+    dmg: 4.2,
+    fireRate: 14,
+    ammo: 210,
     missiles: 0,
     allAspectMissiles: false,
     missileLabel: '',
     guns: 6,
     gunLabel: '6 x .50 CAL',
+    weapon: { pitch: 1.08, gain: 0.62, lowpass: 11500, highpass: 900, body: 0.35, tracer: '#ffe6a3', flash: '#ffd36e' },
     bulletSpeed: 430,
     stall: 0.34,
     body: '#d9dee3',
@@ -91,14 +107,15 @@ export const PLANES: PlaneSpec[] = [
     accel: 49,
     turn: 1.49,
     hp: 108,
-    dmg: 9.8,
-    fireRate: 6.2,
-    ammo: 78,
+    dmg: 7.1,
+    fireRate: 8.6,
+    ammo: 108,
     missiles: 0,
     allAspectMissiles: false,
     missileLabel: '',
     guns: 6,
     gunLabel: '2 x 20MM + 4 x .303',
+    weapon: { pitch: 0.86, gain: 0.8, lowpass: 7600, highpass: 380, body: 0.72, tracer: '#ffc76a', flash: '#ffb04a' },
     bulletSpeed: 440,
     stall: 0.33,
     body: '#6f7c4c',
@@ -118,14 +135,15 @@ export const PLANES: PlaneSpec[] = [
     accel: 51,
     turn: 1.54,
     hp: 112,
-    dmg: 10.2,
-    fireRate: 6.4,
-    ammo: 72,
+    dmg: 8.8,
+    fireRate: 7.4,
+    ammo: 84,
     missiles: 0,
     allAspectMissiles: false,
     missileLabel: '',
     guns: 4,
     gunLabel: '2 x 20MM + 2 x 7.7MM',
+    weapon: { pitch: 1.0, gain: 0.72, lowpass: 8800, highpass: 620, body: 0.5, tracer: '#ffb3c7', flash: '#ff9b8a' },
     bulletSpeed: 450,
     stall: 0.32,
     body: '#d6cfba',
@@ -145,14 +163,15 @@ export const PLANES: PlaneSpec[] = [
     accel: 54,
     turn: 1.57,
     hp: 118,
-    dmg: 10.8,
-    fireRate: 6.6,
-    ammo: 92,
+    dmg: 5.9,
+    fireRate: 12,
+    ammo: 168,
     missiles: 0,
     allAspectMissiles: false,
     missileLabel: '',
     guns: 6,
     gunLabel: '6 x .50 CAL',
+    weapon: { pitch: 0.92, gain: 0.8, lowpass: 6900, highpass: 340, body: 0.82, tracer: '#ffcf78', flash: '#ffb452' },
     bulletSpeed: 460,
     stall: 0.32,
     body: '#2f4266',
@@ -172,14 +191,15 @@ export const PLANES: PlaneSpec[] = [
     accel: 58,
     turn: 1.59,
     hp: 122,
-    dmg: 11.4,
-    fireRate: 6.9,
-    ammo: 96,
+    dmg: 5.2,
+    fireRate: 15,
+    ammo: 210,
     missiles: 0,
     allAspectMissiles: false,
     missileLabel: '',
     guns: 6,
     gunLabel: '6 x .50 CAL',
+    weapon: { pitch: 1.2, gain: 0.62, lowpass: 10500, highpass: 1300, body: 0.3, tracer: '#dff4ff', flash: '#c9e8ff' },
     bulletSpeed: 480,
     stall: 0.31,
     body: '#cdd6dd',
@@ -199,14 +219,15 @@ export const PLANES: PlaneSpec[] = [
     accel: 61,
     turn: 1.61,
     hp: 126,
-    dmg: 12,
-    fireRate: 7.1,
-    ammo: 80,
+    dmg: 24,
+    fireRate: 3.4,
+    ammo: 40,
     missiles: 0,
     allAspectMissiles: false,
     missileLabel: '',
     guns: 3,
     gunLabel: '1 x 37MM + 2 x 23MM',
+    weapon: { pitch: 0.6, gain: 1.0, lowpass: 4600, highpass: 160, body: 1.0, tracer: '#ff9440', flash: '#ff7f2e' },
     bulletSpeed: 495,
     stall: 0.31,
     body: '#b9c2c8',
@@ -226,14 +247,15 @@ export const PLANES: PlaneSpec[] = [
     accel: 65,
     turn: 1.63,
     hp: 132,
-    dmg: 12.6,
-    fireRate: 7.3,
-    ammo: 76,
+    dmg: 5.6,
+    fireRate: 16.5,
+    ammo: 172,
     missiles: 2,
     allAspectMissiles: false,
     missileLabel: '2 x AIM-9 SIDEWINDER',
     guns: 1,
     gunLabel: '1 x 20MM VULCAN',
+    weapon: { pitch: 1.05, gain: 0.58, lowpass: 9200, highpass: 950, body: 0.4, tracer: '#a8ffcf', flash: '#c2ffdc' },
     bulletSpeed: 510,
     stall: 0.30,
     body: '#5d6752',
@@ -253,14 +275,15 @@ export const PLANES: PlaneSpec[] = [
     accel: 69,
     turn: 1.65,
     hp: 138,
-    dmg: 13.2,
-    fireRate: 7.5,
-    ammo: 80,
+    dmg: 5.5,
+    fireRate: 18,
+    ammo: 192,
     missiles: 2,
     allAspectMissiles: true,
     missileLabel: '2 x AIM-9X SIDEWINDER',
     guns: 1,
     gunLabel: '1 x 20MM VULCAN',
+    weapon: { pitch: 1.26, gain: 0.54, lowpass: 11000, highpass: 1500, body: 0.26, tracer: '#a6e4ff', flash: '#9fdcff' },
     bulletSpeed: 525,
     stall: 0.30,
     body: '#7d858e',

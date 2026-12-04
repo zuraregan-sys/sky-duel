@@ -5,7 +5,7 @@ import { UI } from './ui';
 import { Net } from './net';
 import { Sound } from './audio';
 import { Reticle, type ReticleTarget } from './reticle';
-import { PLANES, planeOf, type PlaneSpec } from '../shared/planes';
+import { PLANES, planeOf, type PlaneSpec, type WeaponProfile } from '../shared/planes';
 import { terrainHeightAt } from '../shared/terrain';
 import type { Profile, RosterEntry, ServerMsg, SnapshotEntry } from '../shared/protocol';
 import {
@@ -264,12 +264,10 @@ export class Game {
   private lastLockTarget = '';
   private bulletGeo = new THREE.BoxGeometry(0.26, 0.26, 9);
   private bulletGlowGeo = new THREE.BoxGeometry(0.72, 0.72, 19);
-  private tracerOwn = new THREE.MeshBasicMaterial({ color: 0x9ff4ff, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.95 });
-  private tracerEnemy = new THREE.MeshBasicMaterial({ color: 0xffb35e, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.95 });
-  private tracerOwnGlow = new THREE.MeshBasicMaterial({ color: 0x6fdcff, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.16, depthWrite: false });
-  private tracerEnemyGlow = new THREE.MeshBasicMaterial({ color: 0xff9a4a, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.14, depthWrite: false });
-  private trailOwn = new THREE.LineBasicMaterial({ color: 0x9ff4ff, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false });
-  private trailEnemy = new THREE.LineBasicMaterial({ color: 0xffb35e, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false });
+  private tracerCache = new Map<
+    string,
+    { mesh: THREE.MeshBasicMaterial; glow: THREE.MeshBasicMaterial; trail: THREE.LineBasicMaterial }
+  >();
   private fireTex = radialTexture('rgba(255,255,235,1)', 'rgba(255,168,60,0.85)', 'rgba(255,60,0,0)');
   private smokeTex = radialTexture('rgba(120,120,120,0.55)', 'rgba(80,80,80,0.35)', 'rgba(40,40,40,0)');
   private splashTex = radialTexture('rgba(255,255,255,0.95)', 'rgba(170,230,255,0.6)', 'rgba(120,200,235,0)');
@@ -619,7 +617,8 @@ export class Game {
           this.shake = Math.min(1.4, this.shake + (m.zone === 'engine' ? 0.55 : 0.35));
           const local = qRotate(qConj(this.visualQ), sub(m.p, this.pos));
           this.ownMesh?.addHole(local, m.zone ?? 'fuselage');
-          if (this.ownMesh && Math.random() < 0.6) {
+          const ownChance = Math.min(0.7, 0.16 + planeOf(this.myPlane).dmg / 40);
+          if (this.ownMesh && Math.random() < ownChance) {
             this.detachDebris(this.ownMesh, m.zone ?? 'fuselage', this.pos, this.visualQ, this.vel);
           }
         } else {
@@ -631,7 +630,8 @@ export class Game {
               m.p[2] - r.pos.z,
             ]);
             r.mesh.addHole(local, m.zone ?? 'fuselage');
-            if (Math.random() < 0.6) {
+            const remoteChance = Math.min(0.7, 0.16 + planeOf(r.plane).dmg / 40);
+            if (Math.random() < remoteChance) {
               const rq: Quat = [r.quat.x, r.quat.y, r.quat.z, r.quat.w];
               const rspeed = r.samples[r.samples.length - 1]?.s ?? 0;
               this.detachDebris(r.mesh, m.zone ?? 'fuselage', [r.pos.x, r.pos.y, r.pos.z], rq, scale(qForward(rq), rspeed));
@@ -849,6 +849,7 @@ export class Game {
     this.ui.setCrosshairMsg(null);
     this.ui.setStall(0);
     this.sound.setStall(false);
+    this.sound.stopReload();
     this.ui.updateRespawn(RESPAWN_MS / 1000);
     if (reason === 'crash') {
       const now = performance.now();
@@ -894,6 +895,7 @@ export class Game {
     this.ammo = this.maxAmmo;
     this.reloading = false;
     this.sound.setStall(false);
+    this.sound.stopReload();
     this.ui.setStall(0);
     this.ui.setCrosshairMsg(null);
     this.ui.setCrosshair(0, 0, false);
@@ -1147,10 +1149,11 @@ export class Game {
       const offset = (i - (count - 1) / 2) * 0.85;
       const origin = from.clone().addScaledVector(side, offset);
       const shotDir = dir.clone().addScaledVector(side, offset * 0.0012).normalize();
-      this.spawnBulletMesh(origin, shotDir.multiplyScalar(spec.bulletSpeed + Math.max(0, speed * 0.4)), false, 0);
+      this.spawnBulletMesh(origin, shotDir.multiplyScalar(spec.bulletSpeed + Math.max(0, speed * 0.4)), spec.weapon, false, 0);
     }
+    this.muzzleAt(p, spec.weapon.flash);
     const { pan, dist: shotDist } = this.soundPos(p);
-    if (shotDist < 1400) this.sound.gun(false, pan, shotDist);
+    if (shotDist < 1400) this.sound.gun(false, pan, shotDist, spec.weapon);
   }
 
   private createMissileVisual(m: Extract<ServerMsg, { t: 'msl' }>): MissileVisual {
@@ -1478,11 +1481,11 @@ export class Game {
       const vel = add(scale(dir, spec.bulletSpeed), this.vel);
       // Only the primary barrel applies damage; the rest are tracers, so the
       // salvo looks like the real battery without multiplying DPS.
-      this.spawnBulletMesh(new THREE.Vector3(...muzzle), new THREE.Vector3(...vel), true, i === 0 ? spec.dmg : 0);
-      this.muzzleAt(muzzle);
+      this.spawnBulletMesh(new THREE.Vector3(...muzzle), new THREE.Vector3(...vel), spec.weapon, true, i === 0 ? spec.dmg : 0);
+      this.muzzleAt(muzzle, spec.weapon.flash);
     }
     this.net.send({ t: 'shot', p: firstMuzzle, d: fireDir, n: count });
-    this.sound.gun(true, 0, 0);
+    this.sound.gun(true, 0, 0, spec.weapon);
     if (this.ammo <= 0) this.startReload(now);
   }
 
@@ -1490,12 +1493,45 @@ export class Game {
     if (this.reloading || this.ammo >= this.maxAmmo) return;
     this.reloading = true;
     this.reloadEnd = now + RELOAD_MS;
+    this.sound.reload(RELOAD_MS / 1000);
   }
 
-  private spawnBulletMesh(pos: THREE.Vector3, vel: THREE.Vector3, mine: boolean, dmg: number) {
+  private tracerFor(color: string) {
+    let set = this.tracerCache.get(color);
+    if (!set) {
+      const c = new THREE.Color(color);
+      set = {
+        mesh: new THREE.MeshBasicMaterial({
+          color: c,
+          blending: THREE.AdditiveBlending,
+          transparent: true,
+          opacity: 0.95,
+        }),
+        glow: new THREE.MeshBasicMaterial({
+          color: c.clone().multiplyScalar(0.72),
+          blending: THREE.AdditiveBlending,
+          transparent: true,
+          opacity: 0.16,
+          depthWrite: false,
+        }),
+        trail: new THREE.LineBasicMaterial({
+          color: c.clone().multiplyScalar(0.82),
+          transparent: true,
+          opacity: 0.5,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      };
+      this.tracerCache.set(color, set);
+    }
+    return set;
+  }
+
+  private spawnBulletMesh(pos: THREE.Vector3, vel: THREE.Vector3, weapon: WeaponProfile, mine: boolean, dmg: number) {
     if (this.bullets.length > 240) return;
-    const mesh = new THREE.Mesh(this.bulletGeo, mine ? this.tracerOwn : this.tracerEnemy);
-    const glow = new THREE.Mesh(this.bulletGlowGeo, mine ? this.tracerOwnGlow : this.tracerEnemyGlow);
+    const set = this.tracerFor(weapon.tracer);
+    const mesh = new THREE.Mesh(this.bulletGeo, set.mesh);
+    const glow = new THREE.Mesh(this.bulletGlowGeo, set.glow);
     glow.renderOrder = 1;
     mesh.add(glow);
     mesh.position.copy(pos);
@@ -1504,7 +1540,7 @@ export class Game {
 
     const trailPts = Array.from({ length: 7 }, () => pos.clone());
     const trailGeo = new THREE.BufferGeometry().setFromPoints(trailPts);
-    const trail = new THREE.Line(trailGeo, mine ? this.trailOwn : this.trailEnemy);
+    const trail = new THREE.Line(trailGeo, set.trail);
     trail.frustumCulled = false;
     trail.renderOrder = 1;
     this.world.scene.add(trail);
@@ -2164,9 +2200,9 @@ export class Game {
     );
   }
 
-  private muzzleAt(pos: Vec3) {
+  private muzzleAt(pos: Vec3, colour = '#ffd070') {
     const p = new THREE.Vector3(pos[0], pos[1], pos[2]);
-    this.addParticle(p, new THREE.Vector3(0, 0, 0), 0.06, 2.4, 5.5, this.fireTex, true);
+    this.addParticle(p, new THREE.Vector3(0, 0, 0), 0.06, 2.4, 5.5, this.fireTex, true, colour);
   }
 
   private addParticle(
@@ -2177,7 +2213,7 @@ export class Game {
     s1: number,
     tex: THREE.Texture,
     additive: boolean,
-    color = 0xffffff,
+    color: THREE.ColorRepresentation = 0xffffff,
     opacity = 0.9,
   ) {
     if (this.particles.length > 620) return;

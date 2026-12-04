@@ -12,5 +12,6 @@ normalised and filtered by the game at runtime.
 | `public/audio/gun.mp3` | Assault Rifle (Single Burst) | Keatonmcq | https://freesound.org/s/160590/ | CC0 |
 | `public/audio/explosion.mp3` | Short Explosion | animationIsaac | https://freesound.org/s/207322/ | CC0 |
 | `public/audio/impact.mp3` | HeavyBulletPing | wilhellboy | https://freesound.org/s/351371/ | CC0 |
+| `public/audio/reload.mp3` | An M60 machine gun being fully reloaded with the chain being replaced and top clamped shut // one take | serøutōnin//deprivəd | https://freesound.org/s/881369/ | CC0 |
 
 If you replace any of these files, update this table and keep the licence compatible.

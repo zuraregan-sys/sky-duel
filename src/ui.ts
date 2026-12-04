@@ -60,7 +60,7 @@ function statBars(spec: PlaneSpec) {
   const bars: Array<[string, number, string]> = [
     ['SPD', (spec.speed - 140) / 65, `${spec.speed} m/s`],
     ['AGI', (spec.turn - 1.4) / 0.3, spec.turn.toFixed(2)],
-    ['GUN', (spec.dmg * spec.fireRate) / 110, `${spec.dmg} dmg`],
+    ['GUN', (spec.dmg * spec.fireRate) / 110, `${Number.isInteger(spec.fireRate) ? spec.fireRate : spec.fireRate.toFixed(1)} rps`],
     ['HULL', (spec.hp - 80) / 65, `${spec.hp} hp`],
   ];
   return bars

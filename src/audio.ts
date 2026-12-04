@@ -1,4 +1,4 @@
-import type { PlaneKind } from '../shared/planes';
+import type { PlaneKind, WeaponProfile } from '../shared/planes';
 import type { HitZone } from '../shared/damage';
 
 const SR = 44100;
@@ -37,6 +37,7 @@ export class Sound {
     explosions: [] as AudioBuffer[],
     hits: {} as Record<string, AudioBuffer>,
     hurt: null as AudioBuffer | null,
+    reload: null as AudioBuffer | null,
   };
   private ready = false;
 
@@ -49,6 +50,7 @@ export class Sound {
   private windFilter: BiquadFilterNode | null = null;
   private stallGain: GainNode | null = null;
   private buffetGain: GainNode | null = null;
+  private reloadSrc: AudioBufferSourceNode | null = null;
 
   init() {
     if (this.ctx) {
@@ -135,12 +137,13 @@ export class Sound {
       if (!res.ok) throw new Error(`${file}: HTTP ${res.status}`);
       return ctx.decodeAudioData(await res.arrayBuffer());
     };
-    const [prop, jet, gun, explosion, impact] = await Promise.all([
+    const [prop, jet, gun, explosion, impact, reload] = await Promise.all([
       load('prop-loop.mp3'),
       load('jet-idle.mp3'),
       load('gun.mp3'),
       load('explosion.mp3'),
       load('impact.mp3'),
+      load('reload.mp3'),
     ]);
 
     this.buffers.propLoop = this.loopify(this.normalize(prop, 0.75));
@@ -158,6 +161,11 @@ export class Sound {
       this.buffers.hits[zone] = ping;
     }
     this.buffers.hurt = this.normalize(this.slice(explosion, 0, Math.min(0.9, explosion.duration)), 0.85);
+    const reloadStart = this.onset(reload);
+    this.buffers.reload = this.normalize(
+      this.mono(this.slice(reload, reloadStart, reload.duration - reloadStart)),
+      0.9,
+    );
     console.info('[skyduel] CC0 recorded audio loaded');
   }
 
@@ -872,7 +880,7 @@ export class Sound {
 
   private playBuffer(
     buf: AudioBuffer | null | undefined,
-    opts: { gain?: number; rate?: number; pan?: number; delay?: number; lowpass?: number; reverb?: number } = {},
+    opts: { gain?: number; rate?: number; pan?: number; delay?: number; lowpass?: number; highpass?: number; reverb?: number } = {},
   ) {
     const ctx = this.ctx;
     if (!buf || !ctx || !this.master) return;
@@ -884,6 +892,13 @@ export class Sound {
       const f = ctx.createBiquadFilter();
       f.type = 'lowpass';
       f.frequency.value = opts.lowpass;
+      node.connect(f);
+      node = f;
+    }
+    if (opts.highpass && opts.highpass > 20) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'highpass';
+      f.frequency.value = opts.highpass;
       node.connect(f);
       node = f;
     }
@@ -907,18 +922,94 @@ export class Sound {
     src.start(ctx.currentTime + (opts.delay ?? 0));
   }
 
-  gun(own = true, pan = 0, dist = 0) {
+  gun(own = true, pan = 0, dist = 0, weapon?: WeaponProfile) {
     if (!this.ready) return;
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const w = weapon ?? {
+      pitch: 1,
+      gain: 0.7,
+      lowpass: 9500,
+      highpass: 500,
+      body: 0.4,
+      tracer: '#ffffff',
+      flash: '#ffffff',
+    };
     const buf = pick(this.buffers.guns);
-    const vol = own ? 0.58 : clamp(0.5 / (1 + dist / 240), 0.02, 0.4);
+    if (!buf) return;
+    // Weapon fire is mixed well under explosions and impacts; the per-plane
+    // gain trim keeps light machine guns and heavy cannons balanced.
+    const base = own ? 0.21 : clamp(0.2 / (1 + dist / 260), 0.01, 0.2);
+    const vol = base * w.gain;
+    const delay = own ? 0 : Math.min(0.6, dist / 343);
+    const rate = w.pitch * (0.99 + Math.random() * 0.02);
     this.playBuffer(buf, {
       gain: vol,
-      rate: 0.995 + Math.random() * 0.015,
+      rate,
       pan,
-      delay: own ? 0 : Math.min(0.6, dist / 343),
-      lowpass: own ? 11000 : clamp(8000 / (1 + dist / 450), 600, 8000),
-      reverb: own ? 0.08 : 0.16,
+      delay,
+      lowpass: own ? w.lowpass : Math.min(w.lowpass, clamp(9000 / (1 + dist / 450), 600, 9000)),
+      highpass: w.highpass,
+      reverb: own ? 0.06 : 0.14,
     });
+
+    if (w.body > 0.05) {
+      const t = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      const freq = 46 + w.body * 58;
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.62, t + 0.13);
+      const bodyGain = ctx.createGain();
+      bodyGain.gain.setValueAtTime(0.0001, t);
+      bodyGain.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * w.body * 0.9), t + 0.006);
+      bodyGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      osc.connect(bodyGain);
+      if (pan) {
+        const p = ctx.createStereoPanner();
+        p.pan.value = clamp(pan, -1, 1);
+        bodyGain.connect(p);
+        p.connect(this.master);
+      } else {
+        bodyGain.connect(this.master);
+      }
+      osc.start(t);
+      osc.stop(t + 0.2);
+    }
+  }
+
+  /** Play the recorded reload at a rate that finishes with the reload timer. */
+  reload(durationSec: number) {
+    const ctx = this.ctx;
+    const buf = this.buffers.reload;
+    if (!this.ready || !ctx || !buf || !this.master) return;
+    this.stopReload();
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = clamp(buf.duration / Math.max(0.35, durationSec), 0.5, 4);
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 11000;
+    const g = ctx.createGain();
+    g.gain.value = 0.26;
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.master);
+    src.onended = () => {
+      if (this.reloadSrc === src) this.reloadSrc = null;
+    };
+    this.reloadSrc = src;
+    src.start();
+  }
+
+  stopReload() {
+    if (!this.reloadSrc) return;
+    try {
+      this.reloadSrc.stop();
+    } catch {
+      // already ended
+    }
+    this.reloadSrc = null;
   }
 
   splash(power = 1, pan = 0, dist = 0) {

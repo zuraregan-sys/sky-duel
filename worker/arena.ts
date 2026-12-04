@@ -1078,7 +1078,7 @@ export class Arena {
     const point = add(target.pos, qRotate(target.q, local));
     this.broadcast({ t: 'shot', id: p.id, p: p.pos, d: qForward(p.q), s: p.speed });
     if (Math.random() < 0.3) {
-      this.damage(target, spec.dmg * 0.24, p, now, zone, point);
+      this.damage(target, spec.dmg * spec.fireRate * 0.055, p, now, zone, point);
     }
   }
 

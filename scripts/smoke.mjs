@@ -66,11 +66,23 @@ const levelOf = (xp) => {
 
 const place = (client, pos) => client.send({ t: 'state', p: pos, q: [0, 0, 0, 1], s: 80, th: 0.3 });
 
-async function strike(attacker, targetId, local, hits) {
-  for (let i = 0; i < hits; i++) {
-    attacker.send({ t: 'hit', target: targetId, dmg: 18, local });
-    await sleep(56);
+const latestRow = (client, id) =>
+  client.msgs
+    .filter((m) => m.t === 's')
+    .at(-1)
+    ?.pl.find((r) => r[0] === id);
+
+/** Live arenas can contain other pilots; respawn if a test pilot was shot down. */
+async function ensureAlive(client, id) {
+  const row = latestRow(client, id);
+  if (row && row[10] === 1) return false;
+  for (let i = 0; i < 12; i++) {
+    client.send({ t: 'respawn' });
+    await sleep(500);
+    const next = latestRow(client, id);
+    if (next && next[10] === 1) return true;
   }
+  return false;
 }
 
 async function main() {
@@ -115,6 +127,7 @@ async function main() {
   const wingSys = await A.wait((m) => m.t === 'sys' && m.id === wb.id && m.sys.wingL + m.sys.wingR > 0);
   check('wing damage is tracked in the systems model', wingSys.sys.wingL + wingSys.sys.wingR > 0, JSON.stringify(wingSys.sys));
 
+  await sleep(70);
   at('cockpit kill');
   A.send({ t: 'hit', target: wb.id, dmg: 18, local: [0, 0.65, -1] });
   const kill1 = await A.wait((m) => m.t === 'kill' && m.victim === wb.id);
@@ -127,13 +140,21 @@ async function main() {
   at('respawn target');
   await sleep(4400);
   B.send({ t: 'respawn' });
-  await B.wait((m) => m.t === 'spawn');
   place(B, [0, 500, -180]);
   place(A, [0, 500, 0]);
   await sleep(2300);
 
+  // Live arenas can contain other pilots, so make sure both test aircraft are
+  // still flying before the second kill. A respawned target needs its spawn
+  // invulnerability to expire first.
+  await ensureAlive(A, wa.id);
+  const bRespawned = await ensureAlive(B, wb.id);
+  place(B, [0, 500, -180]);
+  place(A, [0, 500, 0]);
+  await sleep(bRespawned ? 2300 : 250);
+
   at('second kill');
-  await strike(A, wb.id, [0, 0, 0], 12);
+  A.send({ t: 'hit', target: wb.id, dmg: 18, local: [0, 0.65, -1] });
   await A.wait((m) => m.t === 'kill' && m.victim === wb.id);
   const you2 = await A.wait((m) => m.t === 'you' && m.you.xp >= 600);
   const lvl = levelOf(you2.you.xp);

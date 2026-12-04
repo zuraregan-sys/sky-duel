@@ -111,27 +111,118 @@ function makeWaterNoise(): THREE.DataTexture {
   return tex;
 }
 
-function makeCloudTexture(): THREE.CanvasTexture {
-  const size = 256;
+/**
+ * 2x2 atlas of cumulus puffs. Each variant is built from soft lobes inside a
+ * domed mask, with a flattened base and internal mottling; the shader picks a
+ * variant per puff and lights it from the sun.
+ */
+function makeCloudAtlas(): THREE.CanvasTexture {
+  const cell = 256;
+  const size = cell * 2;
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, size, size);
-  for (let i = 0; i < 34; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const r = Math.pow(Math.random(), 0.65) * 74;
-    const x = 128 + Math.cos(a) * r;
-    const y = 128 + Math.sin(a) * r * 0.72;
-    const rad = 34 + Math.random() * 58;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
-    g.addColorStop(0, 'rgba(255,255,255,0.5)');
-    g.addColorStop(0.5, 'rgba(250,253,255,0.24)');
-    g.addColorStop(1, 'rgba(245,250,255,0)');
-    ctx.fillStyle = g;
+
+  for (let v = 0; v < 4; v++) {
+    const ox = (v % 2) * cell;
+    const oy = Math.floor(v / 2) * cell;
+    ctx.save();
     ctx.beginPath();
-    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.rect(ox, oy, cell, cell);
+    ctx.clip();
+    ctx.translate(ox, oy);
+
+    // Build a whole cumulus: a broad base, a rounded dome and a lobed rim.
+    for (let i = 0; i < 120; i++) {
+      const t = Math.pow(Math.random(), 0.62); // 0 near the top, 1 at the base
+      const y = 58 + t * 138;
+      const half = 72 + t * 40;
+      const x = 128 + (Math.random() * 2 - 1) * half * (0.35 + Math.random() * 0.65);
+      const rad = 14 + (0.25 + t * 0.75) * (16 + Math.random() * 36);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+      g.addColorStop(0, 'rgba(255,255,255,0.46)');
+      g.addColorStop(0.55, 'rgba(249,252,255,0.26)');
+      g.addColorStop(1, 'rgba(242,249,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Keep stray lobes inside the atlas cell without smoothing the silhouette.
+    ctx.globalCompositeOperation = 'destination-in';
+    const clip = ctx.createRadialGradient(128, 132, 30, 128, 132, 122);
+    clip.addColorStop(0, 'rgba(0,0,0,1)');
+    clip.addColorStop(0.92, 'rgba(0,0,0,1)');
+    clip.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.save();
+    ctx.translate(128, 132);
+    ctx.scale(0.98, 0.9);
+    ctx.translate(-128, -132);
+    ctx.fillStyle = clip;
+    ctx.beginPath();
+    ctx.arc(128, 132, 118, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
+
+    // Flatten the base so every variant sits on a cloud deck.
+    ctx.globalCompositeOperation = 'destination-out';
+    const cut = ctx.createLinearGradient(0, 194, 0, 238);
+    cut.addColorStop(0, 'rgba(0,0,0,0)');
+    cut.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.fillStyle = cut;
+    ctx.fillRect(0, 190, cell, 66);
+
+    // Internal shade and highlights: gives the surface structure.
+    ctx.globalCompositeOperation = 'source-atop';
+    for (let i = 0; i < 110; i++) {
+      const x = 128 + (Math.random() - 0.5) * 190;
+      const y = 96 + (Math.random() - 0.5) * 130;
+      const rad = 4 + Math.random() * 24;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+      const light = Math.random() < 0.55;
+      g.addColorStop(0, light ? 'rgba(255,255,255,0.2)' : 'rgba(122,142,164,0.22)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const hi = ctx.createLinearGradient(0, 26, 0, 158);
+    hi.addColorStop(0, 'rgba(255,255,255,0.26)');
+    hi.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = hi;
+    ctx.fillRect(0, 20, cell, 140);
+
+    ctx.restore();
   }
+
+  // Crisp the silhouettes: cumulus edges are much harder than a plain radial
+  // falloff, and denser cores stop overlapping puffs from looking milky.
+  for (let v = 0; v < 4; v++) {
+    const ox = (v % 2) * cell;
+    const oy = Math.floor(v / 2) * cell;
+    const img = ctx.getImageData(ox, oy, cell, cell);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      let a = d[i + 3] / 255;
+      if (a <= 0.03) {
+        d[i + 3] = 0;
+        continue;
+      }
+      a = Math.min(1, Math.pow(a, 1.45) * 1.85);
+      d[i + 3] = Math.round(a * 255);
+      // Strengthen the internal light/shade mottling.
+      const lift = 0.5 + (d[i] / 255 - 0.5) * 1.25;
+      const g = Math.max(0, Math.min(255, Math.round(lift * 255)));
+      d[i] = g;
+      d[i + 1] = g;
+      d[i + 2] = Math.max(g, Math.round(g * 1.02));
+    }
+    ctx.putImageData(img, ox, oy);
+  }
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -466,8 +557,8 @@ export class World {
    */
   private buildClouds(): THREE.InstancedMesh {
     const geo = new THREE.PlaneGeometry(1, 1);
-    const clusters = 66;
-    const puffsPer = 11;
+    const clusters = 44;
+    const puffsPer = 6;
     const count = clusters * puffsPer;
     const seeds = new Float32Array(count);
     const inst = new THREE.InstancedMesh(geo, new THREE.ShaderMaterial({
@@ -476,7 +567,7 @@ export class World {
       depthTest: true,
       side: THREE.DoubleSide,
       uniforms: {
-        uTex: { value: makeCloudTexture() },
+        uTex: { value: makeCloudAtlas() },
         uShade: { value: new THREE.Color('#ccdae5') },
         uStorm: { value: 0 },
         uOpacity: { value: 0.9 },
@@ -487,52 +578,84 @@ export class World {
       },
       vertexShader: /* glsl */ `
         attribute float aSeed;
-        uniform vec3 uFogColor;
+        uniform vec3 uSunDir;
         varying vec2 vUv;
+        varying vec2 vLocal;
+        varying vec2 vSun;
         varying float vSeed;
         varying float vFog;
         varying float vDist;
+        varying float vAlt;
         void main() {
           vec4 center = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
           vec4 mvCenter = modelViewMatrix * center;
           float sx = length(instanceMatrix[0].xyz);
           float sy = length(instanceMatrix[1].xyz);
-          float ang = aSeed * 6.2831853;
+          // Only a slight roll, so the flat base and domed top stay upright.
+          float ang = (aSeed - 0.5) * 0.42;
           float c = cos(ang);
           float s = sin(ang);
           vec2 p = vec2(position.x * c - position.y * s, position.x * s + position.y * c);
           mvCenter.xy += p * vec2(sx, sy);
-          vUv = position.xy + 0.5;
+
+          // Pick one of four atlas cells per puff.
+          float variant = floor(aSeed * 3.999);
+          vec2 cell = vec2(mod(variant, 2.0), floor(variant * 0.5)) * 0.5;
+          vec2 uv = position.xy + 0.5;
+          vLocal = uv;
+          vUv = cell + vec2(0.012) + uv * 0.476;
+
           vSeed = aSeed;
           vDist = length(mvCenter.xyz);
-          vFog = smoothstep(2200.0, 7000.0, vDist);
+          vFog = smoothstep(2600.0, 7600.0, vDist);
+          vAlt = clamp(center.y / 2200.0, 0.0, 1.0);
+          vec3 sunView = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
+          vSun = normalize(sunView.xy + vec2(0.0001, 0.0));
           gl_Position = projectionMatrix * mvCenter;
         }
       `,
       fragmentShader: /* glsl */ `
         uniform sampler2D uTex;
         uniform vec3 uShade;
-        uniform vec3 uSunDir;
         uniform float uStorm;
         uniform float uOpacity;
+        uniform vec3 uFogColor;
         varying vec2 vUv;
+        varying vec2 vLocal;
+        varying vec2 vSun;
         varying float vSeed;
         varying float vFog;
         varying float vDist;
+        varying float vAlt;
         void main() {
           vec4 tex = texture2D(uTex, vUv);
           float a = tex.a;
-          if (a < 0.01) discard;
-          float upper = smoothstep(0.08, 0.95, vUv.y);
-          vec3 col = mix(uShade, vec3(1.0), upper * 0.85 + 0.15);
-          col = mix(col, vec3(0.18, 0.21, 0.25), uStorm * 0.68);
-          float sun = max(dot(normalize(vec3(vUv - 0.5, 0.55)), uSunDir), 0.0);
-          col += vec3(1.0, 0.92, 0.8) * sun * 0.18 * (0.6 + vSeed * 0.4) * (1.0 - uStorm * 0.8);
-          vec3 fogC = vec3(0.81, 0.9, 0.976);
-          col = mix(col, fogC, vFog * 0.9);
-          a *= 1.0 - vFog * 0.85;
-          a *= smoothstep(45.0, 240.0, vDist);
-          a *= uOpacity;
+          if (a < 0.02) discard;
+
+          vec2 q = vLocal - vec2(0.5, 0.46);
+          // Dome normal: the surface rolls away from the centre.
+          vec3 n = normalize(vec3(q.x * 1.9, q.y * 1.5 + 0.15, 0.85));
+          vec3 sun = normalize(vec3(vSun * 0.9, 0.62));
+          float lambert = max(dot(n, sun), 0.0);
+          float upper = smoothstep(0.1, 0.96, vLocal.y);
+
+          vec3 shadow = uShade * vec3(0.48, 0.58, 0.72);
+          vec3 lit = mix(uShade, vec3(1.04, 1.0, 0.95), 0.78);
+          float light = clamp(0.06 + lambert * 0.72 + upper * 0.36 + vAlt * 0.06, 0.0, 1.0);
+          vec3 col = mix(shadow, lit, light);
+
+          // Silver lining on the sun-facing rim.
+          float edge = smoothstep(0.5, 0.98, length(q) * 1.9) * smoothstep(0.06, 0.4, a);
+          col += vec3(1.0, 0.94, 0.82) * edge * lambert * 0.26 * (1.0 - uStorm * 0.8);
+
+          // Texture mottling keeps the surface from reading as flat white.
+          col *= 0.9 + tex.r * 0.12;
+          col = mix(col, vec3(0.15, 0.18, 0.22), uStorm * 0.6);
+
+          col = mix(col, uFogColor, vFog * 0.94);
+          a *= 1.0 - vFog * 0.9;
+          a *= smoothstep(25.0, 150.0, vDist);
+          a *= uOpacity * (0.78 + vSeed * 0.22);
           gl_FragColor = vec4(col, a);
         }
       `,
@@ -545,20 +668,24 @@ export class World {
     let i = 0;
     for (let c = 0; c < clusters; c++) {
       const a = Math.random() * Math.PI * 2;
-      const r = 700 + Math.random() * 4800;
+      const r = 650 + Math.random() * 4900;
       const cx = Math.cos(a) * r;
       const cz = Math.sin(a) * r;
-      const cy = 420 + Math.random() * 1500;
-      const spread = 70 + Math.random() * 110;
+      const cy = 500 + Math.random() * 1450;
+      const spread = 160 + Math.random() * 270;
+      const spin = Math.random() * Math.PI * 2;
       for (let p = 0; p < puffsPer; p++) {
-        const size = spread * (0.8 + Math.random() * 0.55);
+        // Each sprite is a whole cumulus; overlapping copies give volume.
+        const core = p === 0;
+        const w = spread * (core ? 2.15 : 1.5 + Math.random() * 0.6);
+        const h = spread * (core ? 1.4 : 1.0 + Math.random() * 0.35);
         dummy.position.set(
-          cx + (Math.random() - 0.5) * spread * 2.1,
-          cy + (Math.random() - 0.5) * spread * 0.75,
-          cz + (Math.random() - 0.5) * spread * 2.1,
+          cx + (Math.random() - 0.5) * spread * 0.8,
+          cy + (Math.random() - 0.5) * spread * 0.34 + spread * 0.08,
+          cz + (Math.random() - 0.5) * spread * 0.6,
         );
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(size * (1.25 + Math.random() * 0.9), size * (0.45 + Math.random() * 0.22), 1);
+        dummy.rotation.set(0, 0, Math.sin(spin + p) * 0.05);
+        dummy.scale.set(w, h, 1);
         dummy.updateMatrix();
         inst.setMatrixAt(i, dummy.matrix);
         seeds[i] = Math.random();

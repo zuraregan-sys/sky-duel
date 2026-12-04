@@ -52,6 +52,12 @@ body {
   display: none !important;
 }
 
+/* Pointer lock hides the OS cursor and keeps it inside the window. */
+html.pointer-locked,
+html.pointer-locked * {
+  cursor: none !important;
+}
+
 kbd {
   display: inline-flex;
   align-items: center;

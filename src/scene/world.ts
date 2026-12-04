@@ -361,9 +361,7 @@ export class World {
   };
 
   constructor(canvas: HTMLCanvasElement) {
-    const touch =
-      window.matchMedia('(pointer: coarse)').matches ||
-      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    const touch = window.matchMedia('(pointer: coarse)').matches;
     this.isTouch = touch;
     this.renderer = new THREE.WebGLRenderer({
       canvas,

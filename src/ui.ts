@@ -127,9 +127,7 @@ export class UI {
     this.mmCtx = this.minimap.getContext('2d')!;
     this.reticleCanvas = this.el['reticle'] as HTMLCanvasElement;
     this.preview = new HangarPreview(this.el['hangar-canvas'] as HTMLCanvasElement);
-    this.touchMode =
-      window.matchMedia('(pointer: coarse)').matches ||
-      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    this.touchMode = window.matchMedia('(pointer: coarse)').matches;
     if (this.touchMode) document.documentElement.classList.add('touch-ui');
 
     this.el['play-btn'].addEventListener('click', () => this.onPlay());

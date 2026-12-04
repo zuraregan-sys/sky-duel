@@ -387,6 +387,7 @@ function segmentSphere(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, rad
 
 export class Game {
   private world: World;
+  private canvasEl!: HTMLCanvasElement;
   private ui: UI;
   private net = new Net();
   private sound = new Sound();
@@ -415,6 +416,12 @@ export class Game {
   private touchBoost = false;
   private bank = 0;
   private roll = 0;
+  /** Extra model-only attitude offsets driven by the mouse aim. */
+  private visualPitch = 0;
+  private visualYaw = 0;
+  private modelQ: Quat = this.q;
+  private pointerLocked = false;
+  private lockExitAt = 0;
   private shakePhase = 0;
   private buffetPhase = 0;
   private hp = 100;
@@ -551,12 +558,11 @@ export class Game {
   private connectingTimer = 0;
 
   constructor() {
-    this.touchMode =
-      window.matchMedia('(pointer: coarse)').matches ||
-      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    this.touchMode = window.matchMedia('(pointer: coarse)').matches;
     this.maxParticles = this.touchMode ? 320 : 620;
     this.maxBullets = this.touchMode ? 180 : 240;
     const canvas = document.getElementById('scene') as HTMLCanvasElement;
+    this.canvasEl = canvas;
     this.world = new World(canvas);
     this.initSpeedLines();
     for (const tex of this.smokeTextures) {
@@ -651,7 +657,10 @@ export class Game {
       }
       this.net.send({ t: 'select', plane });
     };
-    this.ui.onRedeploy = () => this.requestRespawn(true);
+    this.ui.onRedeploy = () => {
+      this.lockPointer();
+      this.requestRespawn(true);
+    };
     this.ui.onLaunch = () => this.launchFromHangar();
     this.ui.onCloseHangar = () => this.closeHangar();
     this.ui.onResume = () => this.setPaused(false);
@@ -765,6 +774,9 @@ export class Game {
         return;
       }
       if (e.code === 'Escape') {
+        // The browser may deliver this same Esc that just exited pointer lock;
+        // it is already handled by the pause above, so don't immediately resume.
+        if (this.paused && performance.now() - this.lockExitAt < 350) return;
         if (this.paused) {
           this.setPaused(false);
           return;
@@ -814,10 +826,19 @@ export class Game {
     });
     window.addEventListener('mousemove', (e) => {
       if (this.touchMode) return;
-      this.mouseScreen.x = e.clientX;
-      this.mouseScreen.y = e.clientY;
-      this.mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
-      this.mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      if (document.pointerLockElement === this.canvasEl) {
+        // Pointer lock: move a virtual cursor with relative mouse motion. The OS
+        // cursor stays hidden and cannot wander onto another monitor.
+        const dx = e.movementX || 0;
+        const dy = e.movementY || 0;
+        this.mouse.x = clamp(this.mouse.x + dx / (window.innerWidth / 2), -1, 1);
+        this.mouse.y = clamp(this.mouse.y - dy / (window.innerHeight / 2), -1, 1);
+      } else {
+        this.mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+        this.mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      }
+      this.mouseScreen.x = (this.mouse.x * 0.5 + 0.5) * window.innerWidth;
+      this.mouseScreen.y = (0.5 - this.mouse.y * 0.5) * window.innerHeight;
     });
     window.addEventListener('mousedown', (e) => {
       if (this.touchMode) return;
@@ -826,6 +847,7 @@ export class Game {
       const el = e.target as HTMLElement | null;
       if (el?.closest && el.closest('button, input, .screen.hangar, .pause, .mobile-controls')) return;
       if (this.mode !== 'playing') return;
+      if (!document.pointerLockElement) this.lockPointer();
       this.firing = true;
       this.sound.init();
     });
@@ -834,6 +856,47 @@ export class Game {
       if (e.button === 0) this.firing = false;
     });
     window.addEventListener('contextmenu', (e) => e.preventDefault());
+    document.addEventListener('pointerlockchange', () => this.onPointerLockChange());
+    document.addEventListener('pointerlockerror', () => {
+      this.pointerLocked = false;
+    });
+  }
+
+  private lockPointer() {
+    if (this.touchMode) return;
+    if (document.pointerLockElement === this.canvasEl) return;
+    try {
+      const request = this.canvasEl.requestPointerLock() as unknown as Promise<void> | undefined;
+      if (request && typeof request.catch === 'function') void request.catch(() => {});
+    } catch {
+      // Pointer lock can be rejected without a user gesture; the fallback is a
+      // normal visible cursor with absolute aim.
+    }
+  }
+
+  private releasePointer() {
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  private onPointerLockChange() {
+    const locked = document.pointerLockElement === this.canvasEl;
+    this.pointerLocked = locked;
+    document.documentElement.classList.toggle('pointer-locked', locked);
+    if (locked) {
+      this.mouse.set(0, 0);
+      this.mousePrev.set(0, 0);
+      this.mouseLean = 0;
+      this.visualPitch = 0;
+      this.visualYaw = 0;
+      this.mouseScreen.x = window.innerWidth / 2;
+      this.mouseScreen.y = window.innerHeight / 2;
+      return;
+    }
+    this.firing = false;
+    // Esc or a lost capture releases the mouse: pause so the player can click
+    // the UI instead of accidentally shooting or clicking the desktop.
+    this.lockExitAt = performance.now();
+    if (this.mode === 'playing' && !this.paused) this.setPaused(true);
   }
 
   private fireMissile() {
@@ -854,6 +917,7 @@ export class Game {
     localStorage.setItem('skyduel:name', name);
     this.sound.init();
     this.wantsPlay = true;
+    this.lockPointer();
     this.ui.showConnecting(t('connect.title'));
     this.net.connect();
     clearTimeout(this.connectingTimer);
@@ -862,6 +926,7 @@ export class Game {
         this.ui.hideConnecting();
         this.ui.toast(t('toast.connFailed'), t('toast.connFailedSub'), 'bad');
         this.wantsPlay = false;
+        this.releasePointer();
       }
     }, 9000);
   }
@@ -988,11 +1053,11 @@ export class Game {
             this.sound.hit(m.zone ?? 'fuselage');
           }
 
-          const local = qRotate(qConj(this.visualQ), sub(m.p, this.pos));
+          const local = qRotate(qConj(this.modelQ), sub(m.p, this.pos));
           this.ownMesh?.addHole(local, m.zone ?? 'fuselage');
           const ownChance = Math.min(0.7, 0.16 + planeOf(this.myPlane).dmg / 40);
           if (this.ownMesh && Math.random() < ownChance) {
-            this.detachDebris(this.ownMesh, m.zone ?? 'fuselage', this.pos, this.visualQ, this.vel);
+            this.detachDebris(this.ownMesh, m.zone ?? 'fuselage', this.pos, this.modelQ, this.vel);
           }
           // Visible impact on the airframe itself.
           this.hitSpark(hit);
@@ -1045,7 +1110,7 @@ export class Game {
           if (m.sys.engine >= 3 && prev.engine < 3) {
             this.ui.toast(t('toast.engineOut'), t('toast.engineOutSub'), 'bad');
           }
-          this.onSystemsChanged(prev, m.sys, this.pos, this.visualQ, this.myPlane);
+          this.onSystemsChanged(prev, m.sys, this.pos, this.modelQ, this.myPlane);
           const worst = worstSystem(m.sys);
           if (worst >= 2 && performance.now() - this.lastAlarmAt > 1500) {
             this.lastAlarmAt = performance.now();
@@ -1129,6 +1194,7 @@ export class Game {
     this.pos = [...self.p] as Vec3;
     this.q = [...self.q] as Quat;
     this.visualQ = [...self.q] as Quat;
+    this.modelQ = [...self.q] as Quat;
     this.vel = scale(qForward(this.q), spec.speed * 0.7);
     this.speed = spec.speed * 0.7;
     this.throttle = 0.75;
@@ -1138,6 +1204,8 @@ export class Game {
     this.boostLocked = false;
     this.bank = 0;
     this.roll = 0;
+    this.visualPitch = 0;
+    this.visualYaw = 0;
     this.shake = 0;
     this.shakePhase = 0;
     this.hitKick.set(0, 0, 0);
@@ -1188,9 +1256,11 @@ export class Game {
     this.ui.hidePause();
     this.alive = true;
     this.mode = 'playing';
+    this.lockPointer();
     this.pos = [...p] as Vec3;
     this.q = [...q] as Quat;
     this.visualQ = [...q] as Quat;
+    this.modelQ = [...q] as Quat;
     this.vel = scale(qForward(this.q), 120);
     this.speed = 120;
     this.throttle = 0.75;
@@ -1210,6 +1280,9 @@ export class Game {
     this.systems = emptySystems();
     this.bank = 0;
     this.roll = 0;
+    this.visualPitch = 0;
+    this.visualYaw = 0;
+    this.modelQ = [...this.q] as Quat;
     this.shake = 0;
     this.shakePhase = 0;
     this.hitKick.set(0, 0, 0);
@@ -1243,6 +1316,7 @@ export class Game {
     this.mode = 'dead';
     this.alive = false;
     this.firing = false;
+    this.releasePointer();
     this.hp = 0;
     this.deathPos = [...this.pos] as Vec3;
     this.spectateId = killerId && this.remotes.has(killerId) ? killerId : '';
@@ -1275,7 +1349,7 @@ export class Game {
         this.lastCrashBurstAt = now;
         this.splash(this.deathPos, 1.5);
         this.sound.splash(1, 0, 0);
-        this.spawnWreck(this.deathPos, this.visualQ, this.myPlane, this.vel);
+        this.spawnWreck(this.deathPos, this.modelQ, this.myPlane, this.vel);
       }
     } else if (reason === 'terrain') {
       const now = performance.now();
@@ -1283,7 +1357,7 @@ export class Game {
         this.lastCrashBurstAt = now;
         this.explode(this.deathPos, 1.1);
         this.sound.explosion(1, 0, 0);
-        this.spawnWreck(this.deathPos, this.visualQ, this.myPlane, this.vel);
+        this.spawnWreck(this.deathPos, this.modelQ, this.myPlane, this.vel);
       }
     }
     this.shake = 1.8;
@@ -1310,6 +1384,7 @@ export class Game {
       return;
     }
     this.mode = 'hangar';
+    this.releasePointer();
     this.pendingLaunch = false;
     this.alive = false;
     this.firing = false;
@@ -1339,6 +1414,7 @@ export class Game {
     }
     this.pendingLaunch = true;
     this.launchRetryAt = performance.now() + 750;
+    this.lockPointer();
     this.net.send({ t: 'respawn' });
   }
 
@@ -1360,10 +1436,12 @@ export class Game {
       this.ui.setCrosshair(this.mouseScreen.x, this.mouseScreen.y, false);
       this.reticle.clear();
       this.ui.showPause(this.profile);
+      this.releasePointer();
     } else {
       this.paused = false;
       this.ui.hidePause();
       this.lastFrame = performance.now();
+      this.lockPointer();
     }
   }
 
@@ -1517,7 +1595,7 @@ export class Game {
     const victim = this.remotes.get(m.victim);
     const own = m.victim === this.myId;
     const vq: Quat = own
-      ? this.visualQ
+      ? this.modelQ
       : victim
         ? [victim.quat.x, victim.quat.y, victim.quat.z, victim.quat.w]
         : [0, 0, 0, 1];
@@ -2171,8 +2249,14 @@ export class Game {
     const mdx = this.mouse.x - this.mousePrev.x;
     const mdy = this.mouse.y - this.mousePrev.y;
     this.mousePrev.copy(this.mouse);
-    const leanTarget = clamp(mdx * 7 + mdy * 1.8, -1, 1);
-    this.mouseLean += (leanTarget - this.mouseLean) * Math.min(1, dt * 5.5);
+    const leanTarget = clamp(mdx * 10 + mdy * 2.6, -1, 1);
+    this.mouseLean += (leanTarget - this.mouseLean) * Math.min(1, dt * 6.5);
+    // Cursor-driven model attitude: the nose and tail visibly lead the turn,
+    // and a steady hold on the edge of the screen keeps a pitch/yaw offset.
+    const pitchTarget = clamp(this.mouse.y * 0.2 + mdy * 2.8, -0.3, 0.3);
+    const yawTarget = clamp(this.mouse.x * 0.12 + mdx * 2.4, -0.22, 0.22);
+    this.visualPitch += (pitchTarget - this.visualPitch) * Math.min(1, dt * 6.5);
+    this.visualYaw += (yawTarget - this.visualYaw) * Math.min(1, dt * 6.5);
 
     let desired = this.aim;
     const forward = qForward(this.q);
@@ -2223,11 +2307,11 @@ export class Game {
     const idleBank =
       Math.sin(now * 0.00047 + this.idleSeed) * 0.1 * (1 - this.stick * 0.65) * stability;
     const bankTarget = clamp(
-      turnVec[1] * 40 * stability + this.mouseLean * 0.5 + idleBank,
-      -1.4,
-      1.4,
+      turnVec[1] * 55 * stability + this.mouseLean * 0.9 + idleBank,
+      -1.55,
+      1.55,
     );
-    this.bank += (bankTarget - this.bank) * Math.min(1, dt * 4.2);
+    this.bank += (bankTarget - this.bank) * Math.min(1, dt * 5);
 
     // A/D rolls the airframe. The roll also produces a small sideways slip,
     // which is what makes it useful for dodging incoming fire.
@@ -2259,6 +2343,14 @@ export class Game {
       this.q,
       qMul(sway, qAxis([0, 0, 1], this.roll + wobble + (this.systems.wingL - this.systems.wingR) * 0.05)),
     );
+    // The model leans further into cursor pitch/yaw than the flight path, so
+    // steering with the mouse reads as a manoeuvring airframe rather than a
+    // rigid model sliding around the sky. The camera stays on visualQ.
+    const controlQ = qMul(
+      qAxis([1, 0, 0], this.visualPitch),
+      qMul(qAxis([0, 1, 0], -this.visualYaw), qAxis([0, 0, 1], -this.mouseLean * 0.18)),
+    );
+    this.modelQ = qMul(this.visualQ, controlQ);
 
     const thrust = spec.accel * engineP * (0.05 + 0.95 * this.throttle) * (1 + this.boostAmount * 1.05);
     const drag = spec.accel * (deadStick ? 0.18 : 0.8) * ratio * ratio + 4.2;
@@ -2316,7 +2408,7 @@ export class Game {
     this.animateMesh(this.ownMesh, dt, this.throttle, now, this.gForce, this.stick, this.bank, this.speed, this.boostAmount);
     if (this.gForce > 3.4 && this.speed > 70 && now - this.lastVapor > 28) {
       this.lastVapor = now;
-      this.emitVaporPair(this.pos, this.visualQ, this.myPlane, clamp((this.gForce - 3) / 6, 0, 1), 'me');
+      this.emitVaporPair(this.pos, this.modelQ, this.myPlane, clamp((this.gForce - 3) / 6, 0, 1), 'me');
     }
 
     if (now - this.lastStateSent >= 50) {
@@ -2358,11 +2450,11 @@ export class Game {
     const muzzleLocals = this.ownMesh?.muzzles?.length ? this.ownMesh.muzzles : [[0, -0.4, -5] as Vec3];
     const count = Math.min(muzzleLocals.length, 6);
     const scaleModel = spec.model.scale;
-    const right = qRight(this.visualQ);
+    const right = qRight(this.modelQ);
     let firstMuzzle: Vec3 = this.pos;
     for (let i = 0; i < count; i++) {
       const local = scale(muzzleLocals[i], scaleModel);
-      const muzzle = add(this.pos, qRotate(this.visualQ, local));
+      const muzzle = add(this.pos, qRotate(this.modelQ, local));
       if (i === 0) firstMuzzle = muzzle;
       const spread = local[0] * 0.0009;
       const dir = norm([fireDir[0] + right[0] * spread, fireDir[1] + right[1] * spread, fireDir[2] + right[2] * spread]);
@@ -2631,7 +2723,7 @@ export class Game {
   private applyOwnTransform() {
     if (!this.ownMesh) return;
     this.ownMesh.group.position.set(this.pos[0], this.pos[1], this.pos[2]);
-    this.ownMesh.group.quaternion.set(this.visualQ[0], this.visualQ[1], this.visualQ[2], this.visualQ[3]);
+    this.ownMesh.group.quaternion.set(this.modelQ[0], this.modelQ[1], this.modelQ[2], this.modelQ[3]);
   }
 
   private updateOwnShadow() {
@@ -3684,7 +3776,7 @@ export class Game {
     this.animateCriticalFire(this.ownMesh, now);
     if (now - this.lastCriticalFireAt > 95) {
       this.lastCriticalFireAt = now;
-      this.emitFireTrail(this.ownMesh, this.pos, this.visualQ, this.vel);
+      this.emitFireTrail(this.ownMesh, this.pos, this.modelQ, this.vel);
     }
   }
 
@@ -3693,7 +3785,7 @@ export class Game {
     const damaged = this.ownMesh.holePoints.length > 0 || worstSystem(this.systems) > 0;
     if (!damaged || now - this.lastHoleSmokeAt < 60) return;
     this.lastHoleSmokeAt = now;
-    this.emitHoleSmoke(this.ownMesh, this.pos, this.visualQ, this.vel, 5);
+    this.emitHoleSmoke(this.ownMesh, this.pos, this.modelQ, this.vel, 5);
   }
 
   /** Secondary damage effects: coolant mist, embers and electrical arcs. */
@@ -3758,7 +3850,7 @@ export class Game {
   private emitOwnDamageSmoke() {
     const sys = this.systems;
     if (sys.engine <= 0) return;
-    const q = this.visualQ;
+    const q = this.modelQ;
     const heavy = sys.engine >= 2;
     const origin = add(this.pos, qRotate(q, [0, 0.15, 2.9]));
     const f = qForward(q);
@@ -3783,7 +3875,7 @@ export class Game {
         true,
       );
     }
-    this.damageEffects(this.pos, this.visualQ, sys, this.myPlane);
+    this.damageEffects(this.pos, this.modelQ, sys, this.myPlane);
   }
 
   private remoteDamageSmoke(r: Remote) {

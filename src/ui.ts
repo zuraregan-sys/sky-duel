@@ -110,6 +110,7 @@ export class UI {
 
     this.el['play-btn'].addEventListener('click', () => this.onPlay());
     this.el['hangar-btn'].addEventListener('click', () => this.showHangar(this.profile));
+    this.el['share-btn'].addEventListener('click', () => void this.shareGame());
     this.el['hangar-close'].addEventListener('click', () => this.onCloseHangar());
     this.el['hangar-launch'].addEventListener('click', () => this.onLaunch());
     this.el['redeploy'].addEventListener('click', () => this.onRedeploy());
@@ -160,7 +161,7 @@ export class UI {
   <div class="menu-inner">
     <div class="brand">
       <div class="brand-kicker">AERIAL COMBAT PROTOCOL</div>
-      <h1>SKY<span>DUEL</span></h1>
+      <h1>ACE<span>WAKE</span></h1>
       <p class="brand-sub">FREE-FOR-ALL ARCADE DOGFIGHTING</p>
     </div>
     <div class="menu-card">
@@ -170,6 +171,7 @@ export class UI {
       </label>
       <button class="btn primary" data-el="play-btn" id="play-btn"><span>LAUNCH</span><kbd>ENTER</kbd></button>
       <button class="btn ghost" data-el="hangar-btn" id="hangar-btn">HANGAR &amp; AIRCRAFT</button>
+      <button class="btn ghost" data-el="share-btn" id="share-btn">SHARE ACEWAKE</button>
       <div class="menu-stats">
         <div><span>LEVEL</span><b data-el="menu-level">1</b></div>
         <div><span>CREDITS</span><b data-el="menu-money">$0</b></div>
@@ -986,6 +988,25 @@ export class UI {
     const b = this.el['mute-btn'];
     b.textContent = muted ? '✕' : '♪';
     b.classList.toggle('muted', muted);
+  }
+
+  private async shareGame() {
+    const url = 'https://sky.zuraregan.workers.dev/';
+    const text = 'ACEWAKE — free browser aerial combat. Fly WWII fighters and modern jets, dodge missiles and climb the ranks.';
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'ACEWAKE', text, url });
+        return;
+      }
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(`${text}\n${url}`);
+        this.toast('LINK COPIED', 'Send it to a wingman.', 'good');
+        return;
+      }
+    } catch {
+      // Fall back to a manual copy box.
+    }
+    window.prompt('Copy this link', url);
   }
 
   focusName() {

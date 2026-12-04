@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /ws
+Disallow: /api/
+
+Sitemap: https://sky-duel.zuraregan.workers.dev/sitemap.xml

@@ -155,6 +155,7 @@ export class Arena {
   private sockets = new Set<WebSocket>();
   private pidOf = new Map<WebSocket, string>();
   private playerSocket = new Map<string, WebSocket>();
+  private msgBudget = new Map<WebSocket, { tokens: number; last: number; strikes: number }>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastTick = 0;
   private botSeed = 0;
@@ -249,6 +250,7 @@ export class Arena {
 
   private leave(ws: WebSocket) {
     this.sockets.delete(ws);
+    this.msgBudget.delete(ws);
     const pid = this.pidOf.get(ws) || '';
     this.pidOf.delete(ws);
     if (pid && this.playerSocket.get(pid) === ws) {
@@ -321,6 +323,28 @@ export class Arena {
 
   private async onMessage(ws: WebSocket, raw: string) {
     if (!raw || raw.length > 4096) return;
+    const now = Date.now();
+    let budget = this.msgBudget.get(ws);
+    if (!budget) {
+      budget = { tokens: 120, last: now, strikes: 0 };
+      this.msgBudget.set(ws, budget);
+    }
+    budget.tokens = Math.min(120, budget.tokens + ((now - budget.last) / 1000) * 80);
+    budget.last = now;
+    if (budget.tokens < 1) {
+      budget.strikes++;
+      if (budget.strikes > 40) {
+        this.send(ws, { t: 'notice', text: 'RATE LIMIT - connection closed.' });
+        try {
+          ws.close(4008, 'rate limit');
+        } catch {
+          /* already closed */
+        }
+      }
+      return;
+    }
+    budget.tokens -= 1;
+    budget.strikes = Math.max(0, budget.strikes - 0.02);
     let m: any;
     try {
       m = JSON.parse(raw);
@@ -453,7 +477,7 @@ export class Arena {
     const p = this.playerOf(ws);
     if (!p || !p.alive) return;
     const now = Date.now();
-    if (now - p.lastStateAt < 12) return;
+    if (now - p.lastStateAt < 35) return;
     p.lastStateAt = now;
     const pos = m.p;
     if (!Array.isArray(pos) || pos.length !== 3) return;

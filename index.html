@@ -4,22 +4,88 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#071018" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="application-name" content="ACEWAKE" />
+    <meta name="apple-mobile-web-app-title" content="ACEWAKE" />
+    <meta name="robots" content="index,follow,max-image-preview:large" />
     <meta
       name="description"
-      content="Sky Duel - free-for-all arcade aerial combat in your browser. Fly with mouse aim, unlock planes and climb the ranks."
+      content="ACEWAKE is a free multiplayer arcade aerial combat game in your browser. Fly WWII fighters and modern jets, dodge guided missiles, unlock aircraft and climb the ranks."
     />
-    <title>SKY DUEL</title>
+    <link rel="canonical" href="https://sky-duel.zuraregan.workers.dev/" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="shortcut icon" href="/favicon.ico" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="ACEWAKE" />
+    <meta property="og:title" content="ACEWAKE — Free Browser Aerial Combat" />
+    <meta
+      property="og:description"
+      content="Free multiplayer dogfighting in your browser. Fly WWII fighters and modern jets, dodge missiles, unlock aircraft and climb the ranks."
+    />
+    <meta property="og:url" content="https://sky-duel.zuraregan.workers.dev/" />
+    <meta property="og:image" content="https://sky-duel.zuraregan.workers.dev/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="ACEWAKE aerial combat over a Pacific island chain" />
+    <meta property="og:locale" content="en_US" />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="ACEWAKE — Free Browser Aerial Combat" />
+    <meta
+      name="twitter:description"
+      content="Free multiplayer dogfighting in your browser. Fly WWII fighters and modern jets, dodge missiles, unlock aircraft and climb the ranks."
+    />
+    <meta name="twitter:image" content="https://sky-duel.zuraregan.workers.dev/og.jpg" />
+
+    <title>ACEWAKE — Free Browser Aerial Combat Game</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=JetBrains+Mono:wght@400;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 4 L38 28 L60 40 L38 40 L32 60 L26 40 L4 40 L26 28 Z' fill='%235ee0ff'/%3E%3C/svg%3E" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        "name": "ACEWAKE",
+        "alternateName": "Sky Duel",
+        "description": "Free multiplayer arcade aerial combat in your browser. Fly WWII fighters and modern jets, dodge guided missiles, unlock aircraft and climb the ranks.",
+        "url": "https://sky-duel.zuraregan.workers.dev/",
+        "image": "https://sky-duel.zuraregan.workers.dev/og.jpg",
+        "genre": ["Arcade", "Flight", "Action", "Multiplayer"],
+        "gamePlatform": "Web browser",
+        "playMode": ["SinglePlayer", "MultiPlayer"],
+        "applicationCategory": "Game",
+        "operatingSystem": "Any",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
   </head>
   <body>
     <canvas id="scene"></canvas>
     <div id="ui"></div>
+    <noscript>
+      <div style="max-width: 640px; margin: 12vh auto; padding: 24px; color: #d8e6ef; font-family: system-ui, sans-serif; line-height: 1.55">
+        <h1 style="margin: 0 0 8px; color: #5ee0ff">ACEWAKE</h1>
+        <p>Free multiplayer arcade aerial combat in your browser.</p>
+        <p>
+          Fly WWII fighters and modern jets, dodge guided missiles, unlock aircraft and climb the
+          ranks. ACEWAKE needs JavaScript and WebGL to run.
+        </p>
+        <p>
+          Controls: mouse to aim and fly, W/S throttle, A/D roll, left mouse or Space to fire,
+          F for missiles, R to reload, Tab for the scoreboard, H for the hangar.
+        </p>
+      </div>
+    </noscript>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

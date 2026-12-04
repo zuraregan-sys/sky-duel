@@ -1,11 +1,11 @@
-# SKY DUEL
+# ACEWAKE
 
-Arcade-sim aerial PvP in the browser. Mouse-aim dogfighting with a real energy model, locational damage, a propeller-to-jet hangar and a persistent XP/credit progression.
+**ACEWAKE** (formerly Sky Duel) is arcade-sim aerial PvP in the browser. Mouse-aim dogfighting with a real energy model, locational damage, a propeller-to-jet hangar and a persistent XP/credit progression.
 
 Live build: **https://sky-duel.zuraregan.workers.dev** · short link: **https://sky.zuraregan.workers.dev**  
 Repo: **https://github.com/zuraregan-sys/sky-duel**
 
-![Sky Duel](docs/screenshot.jpg)
+![ACEWAKE](docs/screenshot.jpg)
 
 ## Flight model
 
@@ -176,6 +176,18 @@ Audio samples live in `public/audio` and are copied into `dist/audio` by Vite. T
 CC0; see [CREDITS.md](CREDITS.md) before replacing them.
 
 `wrangler.jsonc` binds the `Arena` Durable Object and serves `dist/` as static assets from the same Worker, so the game and its WebSocket share one origin.
+
+## Web, sharing and search
+
+The Worker serves `dist/` as static assets and only invokes the Worker for `/ws` and `/api/*`. Static asset requests are free and unlimited; a normal page load (HTML, JS, CSS, audio, icons) does not consume the Workers request quota.
+
+- `public/robots.txt` and `public/sitemap.xml` are real files, not SPA fallbacks.
+- `public/manifest.webmanifest` plus `public/icons/*` make the game installable as a PWA.
+- `public/og.jpg` is the 1200×630 social preview image.
+- `index.html` carries canonical, Open Graph, Twitter card and `VideoGame` JSON-LD metadata.
+- `public/_headers` sets immutable caching for hashed assets, a one-week cache for audio/icons and basic security headers.
+- The menu has a **SHARE ACEWAKE** button: it uses the native share sheet where available and copies the short link otherwise.
+- The Durable Object applies a per-socket message budget (120-token bucket, 80 messages/sec refill) and throttles `state` to ~28 Hz. A socket that ignores the limit is closed with code `4008`.
 
 ## Project layout
 

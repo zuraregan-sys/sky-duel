@@ -374,6 +374,7 @@ export class World {
         uHorizon: { value: new THREE.Color('#cfe6f9') },
         uSunColor: { value: new THREE.Color('#fff0cf') },
         uSunDir: { value: new THREE.Vector3(0.55, 0.62, -0.55).normalize() },
+        uStorm: { value: 0 },
         uFogColor: { value: new THREE.Color(FOG_COLOR) },
         uFogNear: { value: FOG_NEAR },
         uFogFar: { value: FOG_FAR },
@@ -399,6 +400,7 @@ export class World {
         uniform vec3 uFogColor;
         uniform float uFogNear;
         uniform float uFogFar;
+        uniform float uStorm;
         varying vec3 vWorld;
 
         mat2 rot(float a) {
@@ -409,16 +411,30 @@ export class World {
 
         // Two counter-scrolling octaves at different world scales hide tiling.
         float waterHeight(vec2 p) {
-          vec2 w1 = texture2D(uNoise, p * 0.00042 + vec2(uTime * 0.0007, 0.0)).rg - 0.5;
-          vec2 w2 = texture2D(uNoise, p * 0.00061 + vec2(0.0, -uTime * 0.0005)).rg - 0.5;
+          vec2 w1 = texture2D(uNoise, p * 0.00042 + vec2(uTime * 0.0011, 0.0)).rg - 0.5;
+          vec2 w2 = texture2D(uNoise, p * 0.00061 + vec2(0.0, -uTime * 0.0008)).rg - 0.5;
           vec2 warped = p + (w1 + w2) * 210.0;
-          vec2 uv1 = rot(0.36) * warped * 0.013 + vec2(uTime * 0.011, uTime * 0.007);
-          vec2 uv2 = rot(2.15) * warped * 0.027 + vec2(-uTime * 0.009, uTime * 0.015);
-          vec2 uv3 = rot(4.05) * warped * 0.0055 + vec2(uTime * 0.004, -uTime * 0.003);
+          vec2 uv1 = rot(0.36) * warped * 0.013 + vec2(uTime * 0.045, uTime * 0.030);
+          vec2 uv2 = rot(2.15) * warped * 0.027 + vec2(-uTime * 0.038, uTime * 0.058);
+          vec2 uv3 = rot(4.05) * warped * 0.0055 + vec2(uTime * 0.018, -uTime * 0.014);
           float a = texture2D(uNoise, uv1).r;
           float b = texture2D(uNoise, uv2).r;
           float c = texture2D(uNoise, uv3).r;
           return a * 0.46 + b * 0.34 + c * 0.20;
+        }
+
+        // Long travelling swell: three directions, noise-modulated so the
+        // sine trains never read as a regular grid.
+        float swell(vec2 p) {
+          vec2 d1 = vec2(0.86, 0.51);
+          vec2 d2 = vec2(-0.42, 0.91);
+          vec2 d3 = vec2(0.62, -0.78);
+          float w = 0.0;
+          w += sin(dot(p, d1) * 0.0035 + uTime * 0.22);
+          w += 0.5 * sin(dot(p, d2) * 0.0052 - uTime * 0.3 + 1.3);
+          w += 0.26 * sin(dot(p, d3) * 0.0091 + uTime * 0.42 + 4.1);
+          float mod = texture2D(uNoise, p * 0.00019 + vec2(uTime * 0.0016, -uTime * 0.0011)).r;
+          return w * (0.65 + mod * 0.5);
         }
 
         void main() {
@@ -429,16 +445,25 @@ export class World {
           float hZ = waterHeight(p + vec2(0.0, e));
           float dist = distance(cameraPosition, vWorld);
           // Wave detail fades out before it aliases into a sparkling mess.
-          float detail = 1.0 - smoothstep(200.0, 2200.0, dist);
-          vec3 N = normalize(vec3((hC - hX) * 3.2 * detail, 1.0, (hC - hZ) * 3.2 * detail));
+          float detail = 1.0 - smoothstep(260.0, 2400.0, dist);
+
+          // Big swell stays visible from altitude; chop dominates up close.
+          float sC = swell(p);
+          float sX = swell(p + vec2(34.0, 0.0));
+          float sZ = swell(p + vec2(0.0, 34.0));
+          float chop = 1.0 + uStorm * 0.45;
+          float slopeX = (hC - hX) * 3.6 * detail + (sC - sX) * 1.7 * chop;
+          float slopeZ = (hC - hZ) * 3.6 * detail + (sC - sZ) * 1.7 * chop;
+          vec3 N = normalize(vec3(slopeX, 1.0, slopeZ));
 
           vec3 V = normalize(cameraPosition - vWorld);
           float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
-          fres = mix(0.02, 0.56, fres);
+          fres = mix(0.02, 0.5, fres);
 
           vec3 R = reflect(-V, N);
           vec3 reflected = mix(uHorizon, uSky, pow(clamp(R.y, 0.0, 1.0), 0.8));
-          vec3 col = mix(uDeep, uCrest, smoothstep(0.32, 0.82, hC));
+          float swell01 = clamp(sC * 0.5 + 0.5, 0.0, 1.0);
+          vec3 col = mix(uDeep, uCrest, smoothstep(0.3, 0.82, swell01 * 0.5 + hC * 0.5));
           col = mix(col, reflected, fres);
 
           // Two specular lobes plus animated glitter read as sun on open water.
@@ -446,17 +471,28 @@ export class World {
           float ndh = max(dot(N, H), 0.0);
           float tight = pow(ndh, 900.0) * 2.4;
           float broad = pow(ndh, 48.0) * 0.14;
-          float glitter = pow(texture2D(uNoise, p * 0.09 + vec2(uTime * 0.021, -uTime * 0.016)).r, 16.0);
-          col += uSunColor * (tight + broad) * 0.5;
-          col += uSunColor * glitter * 0.45 * detail * smoothstep(0.15, 0.85, ndh + 0.25);
+          float glitter = pow(texture2D(uNoise, p * 0.09 + vec2(uTime * 0.06, -uTime * 0.045)).r, 16.0);
+          col += uSunColor * (tight + broad) * 0.5 * (1.0 - uStorm * 0.35);
+          col += uSunColor * glitter * 0.45 * detail * smoothstep(0.15, 0.85, ndh + 0.25) * (1.0 - uStorm * 0.6);
           col += uSunColor * pow(max(dot(R, uSunDir), 0.0), 8.0) * 0.08;
 
           // Slow drifting mottling fakes cloud shadows on the open sea.
           float shade = texture2D(uNoise, p * 0.00035 + vec2(uTime * 0.0022, uTime * 0.0014)).r;
           col *= mix(1.0, 0.8, smoothstep(0.42, 0.8, shade) * 0.75);
 
-          float foam = smoothstep(0.86, 0.97, hC) * (0.06 + glitter * 0.05);
-          col = mix(col, vec3(0.8, 0.89, 0.94), foam);
+          // Whitecaps on the swell plus wind-stretched foam streaks.
+          vec2 wind = normalize(vec2(0.84, 0.54));
+          float crest = smoothstep(0.7, 0.97, swell01 + hC * 0.1);
+          float grain = texture2D(uNoise, p * 0.0055 + vec2(uTime * 0.018, uTime * 0.011)).r;
+          float cap = crest * smoothstep(0.55, 0.82, grain);
+          float across = dot(p, vec2(-wind.y, wind.x));
+          float along = dot(p, wind);
+          float streakN = texture2D(uNoise, vec2(along, across * 4.0) * 0.004 + vec2(uTime * 0.012, 0.0)).r;
+          float streak = smoothstep(0.7, 0.9, streakN) * smoothstep(0.55, 0.85, swell01);
+          float foam = clamp((cap * 0.32 + streak * 0.16) * (0.6 + uStorm * 0.8), 0.0, 0.5);
+          foam *= 0.35 + 0.65 * detail;
+          vec3 foamCol = mix(vec3(0.84, 0.91, 0.95), vec3(0.68, 0.75, 0.8), uStorm * 0.6);
+          col = mix(col, foamCol, foam);
 
           float fog = smoothstep(uFogNear, uFogFar, dist);
           col = mix(col, uFogColor, fog);
@@ -821,6 +857,7 @@ export class World {
     (wu.uSky.value as THREE.Color).lerpColors(clear.waterSky, storm.waterSky, mix);
     (wu.uHorizon.value as THREE.Color).lerpColors(clear.waterHorizon, storm.waterHorizon, mix);
     (wu.uSunColor.value as THREE.Color).lerpColors(clear.waterSun, storm.waterSun, mix);
+    wu.uStorm.value = mix;
 
     const cu = this.cloudMat.uniforms;
     (cu.uShade.value as THREE.Color).lerpColors(clear.cloud, storm.cloud, mix);

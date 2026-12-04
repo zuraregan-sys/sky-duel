@@ -272,9 +272,9 @@ export class Sound {
     src.buffer = this.noise;
     src.loop = true;
     const f = ctx.createBiquadFilter();
-    f.type = 'bandpass';
-    f.frequency.value = 1100;
-    f.Q.value = 0.45;
+    f.type = 'lowpass';
+    f.frequency.value = 420;
+    f.Q.value = 0.6;
     const g = ctx.createGain();
     g.gain.value = 0;
     src.connect(f);
@@ -1004,12 +1004,12 @@ export class Sound {
     if (this.engineSrc && this.engineGain && this.engineFilter) {
       const rate = kind === 'prop' ? 0.7 + ratio * 0.55 + th * 0.1 : 0.78 + ratio * 0.42 + th * 0.16;
       this.engineSrc.playbackRate.setTargetAtTime(rate, t, 0.35);
-      this.engineGain.gain.setTargetAtTime(alive ? (0.12 + th * 0.23) * (0.55 + ratio * 0.45) : 0, t, 0.18);
-      this.engineFilter.frequency.setTargetAtTime(450 + ratio * 1900 + th * 800, t, 0.25);
+      this.engineGain.gain.setTargetAtTime(alive ? (0.07 + th * 0.15) * (0.55 + ratio * 0.45) : 0, t, 0.18);
+      this.engineFilter.frequency.setTargetAtTime(320 + ratio * 1100 + th * 420, t, 0.25);
     }
     if (this.windGain && this.windFilter) {
-      this.windGain.gain.setTargetAtTime(alive ? Math.pow(ratio, 2.1) * 0.32 : 0, t, 0.3);
-      this.windFilter.frequency.setTargetAtTime(700 + ratio * 1500, t, 0.3);
+      this.windGain.gain.setTargetAtTime(alive ? Math.pow(ratio, 2.1) * 0.075 : 0, t, 0.3);
+      this.windFilter.frequency.setTargetAtTime(280 + ratio * 650, t, 0.3);
     }
   }
 

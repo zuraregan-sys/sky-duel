@@ -125,6 +125,18 @@ interface Ripple {
   to: number;
 }
 
+/** A thin additive polyline streaming back from one wingtip. */
+interface VaporTrail {
+  line: THREE.Line;
+  geo: THREE.BufferGeometry;
+  pts: Float32Array;
+  cols: Float32Array;
+  ages: Float32Array;
+  count: number;
+  cap: number;
+  lastEmit: number;
+}
+
 interface PendingBlast {
   at: number;
   pos: Vec3;
@@ -362,8 +374,10 @@ export class Game {
   private vibePhase = 0;
   private lastVapor = 0;
   private speedLines: THREE.LineSegments | null = null;
-  private speedLineData: Float32Array | null = null;
+  private speedLinePts: Float32Array | null = null;
   private speedLineCount = 0;
+  private speedLinePrimed = false;
+  private vaporTrails = new Map<string, VaporTrail>();
   private crashAt = 0;
   private systems: Systems = emptySystems();
   private stallAmount = 0;
@@ -1778,27 +1792,21 @@ export class Game {
 
   // ------------------------------------------------------------ speed cues
 
-  /** Camera-local streaks that sell forward momentum at speed. */
+  /**
+   * World-space air streaks. They sit still in the world and the aircraft flies
+   * through them, so they sweep past with real parallax instead of acting like
+   * a screen overlay glued to the camera.
+   */
   private initSpeedLines() {
-    const count = this.touchMode ? 80 : 140;
+    const count = this.touchMode ? 55 : 90;
+    const pts = new Float32Array(count * 3);
     const data = new Float32Array(count * 6);
-    for (let i = 0; i < count; i++) {
-      const o = i * 6;
-      const x = (Math.random() - 0.5) * 92;
-      const y = (Math.random() - 0.5) * 54;
-      const z = -20 - Math.random() * 300;
-      const len = 5 + Math.random() * 19;
-      data[o] = x;
-      data[o + 1] = y;
-      data[o + 2] = z;
-      data[o + 3] = x;
-      data[o + 4] = y;
-      data[o + 5] = z - len;
-    }
+    const colors = new Float32Array(count * 6);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(data, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const mat = new THREE.LineBasicMaterial({
-      color: 0xd8f2ff,
+      vertexColors: true,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
@@ -1809,62 +1817,193 @@ export class Game {
     lines.visible = false;
     this.world.scene.add(lines);
     this.speedLines = lines;
-    this.speedLineData = data;
+    this.speedLinePts = pts;
     this.speedLineCount = count;
   }
 
   private updateSpeedLines(dt: number) {
-    if (!this.speedLines || !this.speedLineData) return;
-    const ratio = clamp(this.speed / Math.max(80, planeOf(this.myPlane).speed), 0, 1.5);
+    if (!this.speedLines || !this.speedLinePts) return;
+    const spec = planeOf(this.myPlane);
+    const ratio = clamp(this.speed / Math.max(80, spec.speed), 0, 1.6);
     const mat = this.speedLines.material as THREE.LineBasicMaterial;
     const visible = this.mode === 'playing' || this.mode === 'dead';
-    const target = visible ? clamp((ratio - 0.32) / 0.9, 0, 1) * 0.4 : 0;
-    mat.opacity += (target - mat.opacity) * Math.min(1, dt * 5);
+    const target = visible ? clamp((ratio - 0.55) / 0.55, 0, 1) * 0.22 : 0;
+    mat.opacity += (target - mat.opacity) * Math.min(1, dt * 4);
     this.speedLines.visible = mat.opacity > 0.01;
-    if (!this.speedLines.visible) return;
+    if (!this.speedLines.visible) {
+      this.speedLinePrimed = false;
+      return;
+    }
 
     const cam = this.world.camera;
-    this.speedLines.position.copy(cam.position);
-    this.speedLines.quaternion.copy(cam.quaternion);
-    const data = this.speedLineData;
-    const dz = (45 + this.speed * 1.8) * dt;
+    const fwd = cam.getWorldDirection(new THREE.Vector3());
+    const right = new THREE.Vector3().crossVectors(fwd, cam.up).normalize();
+    const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
+    const dir = new THREE.Vector3(this.vel[0], this.vel[1], this.vel[2]);
+    if (dir.lengthSq() < 1) dir.copy(fwd);
+    else dir.normalize();
+    const len = 5 + Math.min(this.speed, 380) * 0.045;
+
+    const pts = this.speedLinePts;
+    const geo = this.speedLines.geometry;
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    const col = geo.getAttribute('color') as THREE.BufferAttribute;
+    const posArr = pos.array as Float32Array;
+    const colArr = col.array as Float32Array;
+    const px = cam.position.x;
+    const py = cam.position.y;
+    const pz = cam.position.z;
+
+    const spawn = (i: number) => {
+      const ahead = 55 + Math.random() * 330;
+      const lat = (Math.random() - 0.5) * 150;
+      const vert = (Math.random() - 0.5) * 95;
+      pts[i * 3] = px + fwd.x * ahead + right.x * lat + up.x * vert;
+      pts[i * 3 + 1] = py + fwd.y * ahead + right.y * lat + up.y * vert;
+      pts[i * 3 + 2] = pz + fwd.z * ahead + right.z * lat + up.z * vert;
+    };
+
     for (let i = 0; i < this.speedLineCount; i++) {
-      const o = i * 6;
-      data[o + 2] += dz;
-      data[o + 5] += dz;
-      if (data[o + 2] > -6) {
-        const x = (Math.random() - 0.5) * 92;
-        const y = (Math.random() - 0.5) * 54;
-        const z = -220 - Math.random() * 170;
-        const len = 5 + Math.random() * 22;
-        data[o] = x;
-        data[o + 1] = y;
-        data[o + 2] = z;
-        data[o + 3] = x;
-        data[o + 4] = y;
-        data[o + 5] = z - len;
+      const o = i * 3;
+      if (!this.speedLinePrimed) spawn(i);
+      let dx = pts[o] - px;
+      let dy = pts[o + 1] - py;
+      let dz = pts[o + 2] - pz;
+      // Behind, too close, or left far to the side: recycle ahead.
+      if (dx * fwd.x + dy * fwd.y + dz * fwd.z < 8 || dx * dx + dy * dy + dz * dz < 30) {
+        spawn(i);
+        dx = pts[o] - px;
+        dy = pts[o + 1] - py;
+        dz = pts[o + 2] - pz;
       }
+      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const g = i * 6;
+      posArr[g] = pts[o];
+      posArr[g + 1] = pts[o + 1];
+      posArr[g + 2] = pts[o + 2];
+      posArr[g + 3] = pts[o] - dir.x * len;
+      posArr[g + 4] = pts[o + 1] - dir.y * len;
+      posArr[g + 5] = pts[o + 2] - dir.z * len;
+      // Fade in from the far edge and out as the streak reaches the canopy.
+      const strength = Math.min(1, (dist - 12) / 70) * (1 - Math.min(1, Math.max(0, (dist - 300) / 130)));
+      colArr[g] = 0.68 * strength;
+      colArr[g + 1] = 0.82 * strength;
+      colArr[g + 2] = 0.95 * strength;
+      colArr[g + 3] = 0;
+      colArr[g + 4] = 0;
+      colArr[g + 5] = 0;
     }
-    (this.speedLines.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    this.speedLinePrimed = true;
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
   }
 
-  /** Wingtip vapour under sustained G, for the player and nearby aircraft. */
-  private emitVaporPair(pos: Vec3, q: Quat, planeId: string, strength: number) {
+  private createVaporTrail(): VaporTrail {
+    const cap = 30;
+    const pts = new Float32Array(cap * 3);
+    const cols = new Float32Array(cap * 3);
+    const ages = new Float32Array(cap);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    geo.setDrawRange(0, 0);
+    const line = new THREE.Line(
+      geo,
+      new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.62,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    line.frustumCulled = false;
+    this.world.scene.add(line);
+    return { line, geo, pts, cols, ages, count: 0, cap, lastEmit: 0 };
+  }
+
+  /** Wingtip vapour under sustained G: one thin polyline per wingtip. */
+  private emitVaporPair(pos: Vec3, q: Quat, planeId: string, strength: number, key: string) {
     const spec = planeOf(planeId);
     const span = 4.7 * spec.model.scale;
+    const now = performance.now();
     for (const side of [-1, 1]) {
       const tip = add(pos, qRotate(q, [side * span, 0.05, 0]));
-      this.addParticle(
-        new THREE.Vector3(tip[0], tip[1], tip[2]),
-        new THREE.Vector3((Math.random() - 0.5) * 0.8, 0.25 + Math.random() * 0.6, (Math.random() - 0.5) * 0.8),
-        0.5 + Math.random() * 0.3,
-        0.9,
-        5 + Math.random() * 2.5,
-        this.smokeTex,
-        false,
-        0xeaf6ff,
-        0.3 + strength * 0.22,
-      );
+      const id = `${key}:${side > 0 ? 'r' : 'l'}`;
+      let trail = this.vaporTrails.get(id);
+      if (!trail) {
+        if (this.vaporTrails.size > 40) {
+          // Evict the trail that has been idle longest, never the one feeding
+          // this wingtip.
+          let oldestKey: string | null = null;
+          let oldestAt = Infinity;
+          for (const [k, t] of this.vaporTrails) {
+            if (k === id) continue;
+            if (t.lastEmit < oldestAt) {
+              oldestAt = t.lastEmit;
+              oldestKey = k;
+            }
+          }
+          if (oldestKey) {
+            const dead = this.vaporTrails.get(oldestKey);
+            if (dead) {
+              this.world.scene.remove(dead.line);
+              dead.geo.dispose();
+              (dead.line.material as THREE.Material).dispose();
+            }
+            this.vaporTrails.delete(oldestKey);
+          }
+        }
+        trail = this.createVaporTrail();
+        this.vaporTrails.set(id, trail);
+      }
+      if (trail.count >= trail.cap) {
+        trail.pts.copyWithin(0, 3);
+        trail.ages.copyWithin(0, 1);
+        trail.count = trail.cap - 1;
+      }
+      const o = trail.count * 3;
+      trail.pts[o] = tip[0];
+      trail.pts[o + 1] = tip[1];
+      trail.pts[o + 2] = tip[2];
+      trail.ages[trail.count] = 0;
+      trail.count++;
+      trail.lastEmit = now;
+      (trail.line.material as THREE.LineBasicMaterial).opacity = 0.35 + strength * 0.35;
+    }
+  }
+
+  private updateVaporTrails(dt: number) {
+    const life = 0.62;
+    const now = performance.now();
+    for (const [id, trail] of this.vaporTrails) {
+      let drop = 0;
+      while (drop < trail.count && trail.ages[drop] > life) drop++;
+      if (drop > 0) {
+        trail.pts.copyWithin(0, drop * 3);
+        trail.ages.copyWithin(0, drop);
+        trail.count -= drop;
+      }
+      for (let i = 0; i < trail.count; i++) {
+        trail.ages[i] += dt;
+        const t = Math.min(1, trail.ages[i] / life);
+        // Hot white at the wingtip, then a faint cold wisp.
+        const fade = (1 - t) * (1 - t) * 0.9;
+        const o = i * 3;
+        trail.cols[o] = 0.72 * fade;
+        trail.cols[o + 1] = 0.86 * fade;
+        trail.cols[o + 2] = 0.98 * fade;
+      }
+      trail.geo.setDrawRange(0, trail.count);
+      (trail.geo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      (trail.geo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+      trail.line.visible = trail.count > 1;
+      if (trail.count === 0 && now - trail.lastEmit > 1500) {
+        this.world.scene.remove(trail.line);
+        trail.geo.dispose();
+        (trail.line.material as THREE.Material).dispose();
+        this.vaporTrails.delete(id);
+      }
     }
   }
 
@@ -1999,7 +2138,9 @@ export class Game {
     } else {
       let diff = this.bank - this.roll;
       diff = ((diff + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
-      this.roll += diff * Math.min(1, dt * 2.4);
+      // Ease back toward the bank angle gently: a roll held with A/D should
+      // coast for a moment after release instead of snapping back level.
+      this.roll += diff * Math.min(1, dt * 0.95);
     }
     if (this.roll > Math.PI * 2) this.roll -= Math.PI * 2;
     else if (this.roll < -Math.PI * 2) this.roll += Math.PI * 2;
@@ -2073,7 +2214,7 @@ export class Game {
     this.animateMesh(this.ownMesh, dt, this.throttle, now, this.gForce, this.stick, this.bank);
     if (this.gForce > 3.4 && this.speed > 70 && now - this.lastVapor > 28) {
       this.lastVapor = now;
-      this.emitVaporPair(this.pos, this.visualQ, this.myPlane, clamp((this.gForce - 3) / 6, 0, 1));
+      this.emitVaporPair(this.pos, this.visualQ, this.myPlane, clamp((this.gForce - 3) / 6, 0, 1), 'me');
     }
 
     if (now - this.lastStateSent >= 50) {
@@ -2308,13 +2449,15 @@ export class Game {
       }
       this.animateMesh(r.mesh, dt, remoteThrottle, performance.now(), remoteG);
       const nowVapor = performance.now();
-      if (remoteG > 3.4 && (lastSample?.s ?? 0) > 70 && nowVapor - r.lastVapor > 36) {
+      const vaporDist = dist([r.pos.x, r.pos.y, r.pos.z], this.pos);
+      if (remoteG > 3.4 && (lastSample?.s ?? 0) > 70 && vaporDist < 950 && nowVapor - r.lastVapor > 36) {
         r.lastVapor = nowVapor;
         this.emitVaporPair(
           [r.pos.x, r.pos.y, r.pos.z],
           [r.quat.x, r.quat.y, r.quat.z, r.quat.w],
           r.plane,
           clamp((remoteG - 3) / 6, 0, 1),
+          r.id,
         );
       }
       const holeNow = performance.now();
@@ -2512,6 +2655,14 @@ export class Game {
   private updateMenu(dt: number) {
     this.menuT += dt;
     if (this.speedLines) this.speedLines.visible = false;
+    if (this.vaporTrails.size) {
+      for (const trail of this.vaporTrails.values()) {
+        this.world.scene.remove(trail.line);
+        trail.geo.dispose();
+        (trail.line.material as THREE.Material).dispose();
+      }
+      this.vaporTrails.clear();
+    }
     this.ui.setSunFlare(0, 0, 0);
     const t = this.menuT * 0.28;
     const radius = 220;
@@ -3518,7 +3669,8 @@ export class Game {
       this.updateRemotes(dt);
       this.updateCamera(dt);
       this.updateSpeedLines(dt);
-    this.updateSunFlare();
+      this.updateVaporTrails(dt);
+      this.updateSunFlare();
       this.world.update(dt, new THREE.Vector3(this.pos[0], this.pos[1], this.pos[2]));
     }
 

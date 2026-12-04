@@ -9,6 +9,8 @@ export interface ReticleTarget {
   lead: Point2 | null;
   name: string;
   dist: number;
+  /** Positive when the target is above the player, in metres. */
+  alt: number;
   aligned: boolean;
   bot: boolean;
 }
@@ -138,7 +140,8 @@ export class Reticle {
       c.fillText(t.name.toUpperCase(), bx, nameY);
       c.fillStyle = 'rgba(235,248,255,0.8)';
       c.globalAlpha = 0.8;
-      c.fillText(`${Math.round(t.dist)}m`, bx, by + s + 14);
+      const altTxt = `${t.alt >= 0 ? '▲' : '▼'}${Math.abs(Math.round(t.alt / 10) * 10)}`;
+      c.fillText(`${Math.round(t.dist)}m  ${altTxt}m`, bx, by + s + 14);
       if (targetOff) edgeArrow(ts, t.screen, color);
       c.restore();
 

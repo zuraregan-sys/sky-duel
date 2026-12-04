@@ -1938,14 +1938,14 @@ export class Game {
   private drawMinimap(now: number) {
     if (now - this.lastMap < 90) return;
     this.lastMap = now;
-    const contacts: Array<{ x: number; z: number; f: [number, number, number]; bot: boolean; id: string }> = [];
+    const contacts: Array<{ x: number; y: number; z: number; f: [number, number, number]; bot: boolean; id: string }> = [];
     for (const r of this.remotes.values()) {
       if (!r.alive) continue;
       const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(r.quat);
-      contacts.push({ x: r.pos.x, z: r.pos.z, f: [fwd.x, fwd.y, fwd.z], bot: r.bot, id: r.id });
+      contacts.push({ x: r.pos.x, y: r.pos.y, z: r.pos.z, f: [fwd.x, fwd.y, fwd.z], bot: r.bot, id: r.id });
     }
     const f = qForward(this.visualQ);
-    this.ui.drawMinimap(this.pos, f, contacts, this.myId);
+    this.ui.drawMinimap(this.pos, f, contacts, this.myId, this.reticleTargetId);
   }
 
   private loop(now: number) {
@@ -2114,6 +2114,7 @@ export class Game {
         lead: leadScreen,
         name: best.r.name,
         dist: best.d,
+        alt: best.r.pos.y - this.pos[1],
         aligned,
         bot: best.r.bot,
       };

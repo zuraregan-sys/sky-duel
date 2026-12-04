@@ -21,7 +21,7 @@ The plane has weight and energy, not just a camera:
 
 The mouse is the **steering cursor**, not the gun sight. The guns are fixed to the airframe, and a separate **GUNS** reticle shows the true firing line. When an enemy is near the cursor:
 
-- a bracket with the pilot name and range appears on the target,
+- a bracket with the pilot name, range and relative altitude appears on the target,
 - a **LEAD** pip shows where the nose must point so a bullet meets the target, using the target's velocity, your own velocity and the cannon's muzzle velocity,
 - a dashed line connects the gun reticle to the lead pip; when the nose is on the solution the pip turns green and **FIRE** appears,
 - off-screen or edge-of-screen targets are clamped to the screen edge with a direction chevron,
@@ -44,6 +44,16 @@ Impacts are classified in the target's local frame, validated server-side:
 The HUD **SYSTEMS** panel tracks ENG / WING / TAIL damage. Every impact punches a visible hole and scorch into the airframe; each hole also leaks a thin smoke wisp, so a damaged aircraft trails smoke from where it was actually hit. Losing a wing, fin or propeller is visible on the model itself. Damaged engines add heavier smoke (and fire at critical damage).
 
 ![Battle damage](docs/damage.jpg)
+
+## Radar
+
+The north-up tactical radar shows more than bearing:
+
+- Each contact has an **altitude spike**: cyan pointing up when the enemy is above you, amber pointing down when below. The selected contact also prints its exact relative altitude (for example `+650m`).
+- The current gun target gets a pulsing selection ring.
+- Enemies within 700 m get a soft threat halo.
+- Off-range contacts are clamped to the rim with an outward chevron.
+- Compass ticks and N/E/S/W cardinals, plus a live nearest-enemy range under the scope.
 
 ## Aircraft (propellers → jets)
 

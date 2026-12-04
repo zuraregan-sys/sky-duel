@@ -225,7 +225,7 @@ export class UI {
     </div>
     <div class="minimap-wrap panel">
       <canvas data-el="minimap" id="minimap" width="180" height="180"></canvas>
-      <span class="mm-label">TACTICAL</span>
+      <span class="mm-label" data-el="mm-label">TACTICAL</span>
     </div>
   </div>
   <canvas class="reticle-canvas" data-el="reticle" aria-hidden="true"></canvas>
@@ -613,7 +613,7 @@ export class UI {
     return this.roster;
   }
 
-  drawMinimap(pos: [number, number, number], forward: [number, number, number], contacts: Array<{ x: number; z: number; f: [number, number, number]; bot: boolean; id: string }>, myId: string) {
+  drawMinimap(pos: [number, number, number], forward: [number, number, number], contacts: Array<{ x: number; y: number; z: number; f: [number, number, number]; bot: boolean; id: string }>, myId: string, selectedId = '') {
     const ctx = this.mmCtx;
     const w = this.minimap.width;
     const h = this.minimap.height;
@@ -621,6 +621,7 @@ export class UI {
     const cy = h / 2;
     const range = 2600;
     const scale = (w / 2 - 8) / range;
+    const now = performance.now();
     ctx.clearRect(0, 0, w, h);
     ctx.save();
     ctx.beginPath();
@@ -644,9 +645,35 @@ export class UI {
     ctx.lineTo(cx + 80, cy);
     ctx.stroke();
 
+    // compass ticks and cardinals
+    ctx.strokeStyle = 'rgba(94,224,255,0.28)';
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const outer = w / 2 - 6;
+      const inner = outer - (i % 3 === 0 ? 7 : 3);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.sin(a) * inner, cy - Math.cos(a) * inner);
+      ctx.lineTo(cx + Math.sin(a) * outer, cy - Math.cos(a) * outer);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(94,224,255,0.5)';
+    ctx.font = '600 8px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const labels: Array<[string, number, number]> = [
+      ['N', cx, 14],
+      ['E', w - 13, cy],
+      ['S', cx, h - 14],
+      ['W', 13, cy],
+    ];
+    for (const [label, x, y] of labels) ctx.fillText(label, x, y);
+
     // contacts
+    let nearest = Infinity;
     for (const c of contacts) {
       if (c.id === myId) continue;
+      const worldDist = Math.hypot(c.x - pos[0], c.z - pos[2]);
+      nearest = Math.min(nearest, Math.hypot(c.x - pos[0], c.y - pos[1], c.z - pos[2]));
       let dx = (c.x - pos[0]) * scale;
       let dy = (c.z - pos[2]) * scale;
       const d = Math.hypot(dx, dy);
@@ -659,10 +686,39 @@ export class UI {
       }
       const px = cx + dx;
       const py = cy + dy;
+      const alt = c.y - pos[1];
+      const selected = c.id === selectedId;
+      const baseColor = c.bot ? '#ffb347' : '#ff5f5f';
+
+      // Vertical altitude spike: up = above you, down = below you.
+      if (Math.abs(alt) > 35) {
+        const above = alt > 0;
+        const len = Math.min(10, 3 + Math.abs(alt) / 130);
+        const tip = py + (above ? -(7 + len) : 7 + len);
+        ctx.strokeStyle = above ? 'rgba(124,241,255,0.9)' : 'rgba(255,179,71,0.92)';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(px, py + (above ? -5 : 5));
+        ctx.lineTo(px, tip);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(px - 2.6, tip + (above ? 3 : -3));
+        ctx.lineTo(px, tip);
+        ctx.lineTo(px + 2.6, tip + (above ? 3 : -3));
+        ctx.stroke();
+        if (selected) {
+          ctx.fillStyle = above ? 'rgba(170,247,255,0.95)' : 'rgba(255,205,140,0.95)';
+          ctx.font = '600 7px JetBrains Mono, monospace';
+          ctx.textAlign = 'left';
+          ctx.fillText(`${above ? '+' : '-'}${Math.round(Math.abs(alt) / 10) * 10}m`, px + 6, tip + (above ? -2 : 2));
+        }
+      }
+
+      // Blip
       ctx.save();
       ctx.translate(px, py);
       ctx.rotate(Math.atan2(c.f[0], -c.f[2]));
-      ctx.fillStyle = edge ? 'rgba(255,110,110,0.5)' : c.bot ? '#ffb347' : '#ff5f5f';
+      ctx.fillStyle = edge ? `${baseColor}88` : baseColor;
       ctx.beginPath();
       ctx.moveTo(0, -5);
       ctx.lineTo(3.6, 4);
@@ -670,6 +726,39 @@ export class UI {
       ctx.closePath();
       ctx.fill();
       ctx.restore();
+
+      // Close-range halo
+      if (worldDist < 700 && !edge) {
+        ctx.strokeStyle = `rgba(255,110,110,${0.18 + 0.18 * Math.sin(now * 0.008)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(px, py, 8, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Selected contact ring
+      if (selected) {
+        ctx.strokeStyle = `rgba(94,224,255,${0.55 + 0.3 * Math.sin(now * 0.01)})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(px, py, 9, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Out-of-range chevron pointing outward
+      if (edge) {
+        const ux = dx / max;
+        const uy = dy / max;
+        const bx = px + ux * 8;
+        const by = py + uy * 8;
+        ctx.strokeStyle = 'rgba(255,120,120,0.7)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(bx - ux * 3 - uy * 3, by - uy * 3 + ux * 3);
+        ctx.lineTo(bx, by);
+        ctx.lineTo(bx - ux * 3 + uy * 3, by - uy * 3 - ux * 3);
+        ctx.stroke();
+      }
     }
 
     // own plane
@@ -696,10 +785,11 @@ export class UI {
     ctx.beginPath();
     ctx.arc(cx, cy, w / 2 - 4, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(94,224,255,0.5)';
-    ctx.font = '600 9px JetBrains Mono, monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('N', cx, 12);
+
+    const nm = this.el['mm-label'];
+    if (nm) {
+      nm.textContent = Number.isFinite(nearest) ? `TACTICAL · ${Math.round(nearest / 10) * 10}M` : 'TACTICAL';
+    }
   }
 
   setMuted(muted: boolean) {

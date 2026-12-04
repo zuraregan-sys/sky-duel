@@ -1324,13 +1324,18 @@ kbd {
 
 .mm-label {
   position: absolute;
-  bottom: 2px;
+  bottom: 6px;
   left: 50%;
   transform: translateX(-50%);
+  padding: 1px 5px;
+  border-radius: 8px;
+  background: rgba(3, 10, 15, 0.68);
   font-family: var(--mono);
-  font-size: 6px;
-  letter-spacing: 0.2em;
-  color: rgba(94, 224, 255, 0.4);
+  font-size: 6.5px;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  color: rgba(150, 235, 255, 0.72);
+  text-shadow: 0 0 6px rgba(0, 0, 0, 0.9);
 }
 
 .reticle-canvas {

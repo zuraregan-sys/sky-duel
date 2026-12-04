@@ -390,6 +390,8 @@ export class UI {
   <div class="stall hidden" data-el="stall" data-i18n="hud.stall">STALL</div>
   <div class="hit-zone" data-el="hit-zone"></div>
   <div class="vignette" data-el="vignette"></div>
+  <div class="health-warn" data-el="health-warn"></div>
+  <div class="hit-dir" data-el="hit-dir"><i></i></div>
   <div class="lightning-flash" data-el="lightning-flash"></div>
   <div class="alerts" data-el="alerts"></div>
   <div class="crosshair-msg hidden" data-el="crosshair-msg" data-i18n="hud.returnArea">RETURN TO COMBAT AREA</div>
@@ -789,11 +791,30 @@ export class UI {
     window.setTimeout(() => hm.classList.remove('on', 'kill'), 180);
   }
 
-  damageFlash() {
+  damageFlash(strength = 1) {
     const v = this.el['vignette'];
+    v.style.setProperty('--hurt', String(Math.min(1, 0.5 + strength * 0.4)));
     v.classList.remove('on');
     void v.offsetWidth;
     v.classList.add('on');
+  }
+
+  hitDirection(angle: number, strength = 1) {
+    const el = this.el['hit-dir'];
+    if (!el) return;
+    el.style.setProperty('--hit-angle', `${angle}rad`);
+    el.style.setProperty('--hit-alpha', String(Math.min(1, 0.35 + strength * 0.65)));
+    el.classList.remove('on');
+    void el.offsetWidth;
+    el.classList.add('on');
+  }
+
+  setHealthWarn(pct: number) {
+    const el = this.el['health-warn'];
+    if (!el) return;
+    const on = pct < 0.4;
+    el.classList.toggle('on', on);
+    if (on) el.style.setProperty('--warn', String(Math.min(0.85, (0.4 - pct) * 2.4)));
   }
 
   killfeed(text: string, kind: 'normal' | 'you' | 'death' = 'normal') {

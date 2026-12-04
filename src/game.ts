@@ -100,6 +100,22 @@ interface Wreck {
   maxLife: number;
 }
 
+/** A shot-down airframe that keeps burning and spiralling to the ground. */
+interface FallingWreck {
+  group: THREE.Group;
+  vel: THREE.Vector3;
+  spin: THREE.Vector3;
+  age: number;
+  maxAge: number;
+  plane: string;
+  jet: boolean;
+  phase: number;
+  lastTrail: number;
+  nextBlast: number;
+  nextDebris: number;
+  flames: Array<{ sprite: THREE.Sprite; base: number }>;
+}
+
 interface Ripple {
   mesh: THREE.Mesh;
   life: number;
@@ -340,6 +356,8 @@ export class Game {
   private reloadEnd = 0;
   private nextShot = 0;
   private shake = 0;
+  private hitKick = new THREE.Vector3();
+  private hitKickRoll = 0;
   private crashAt = 0;
   private systems: Systems = emptySystems();
   private stallAmount = 0;
@@ -348,6 +366,8 @@ export class Game {
   private gForce = 1;
   private lastLocalHitAt = 0;
   private lastKillFlashAt = 0;
+  private lastVibrate = 0;
+  private lastHurtSound = 0;
   private reticleTargetId = '';
   private lastSmokeAt = 0;
   private lastHoleSmokeAt = 0;
@@ -389,6 +409,7 @@ export class Game {
   private ripples: Ripple[] = [];
   private pendingBlasts: PendingBlast[] = [];
   private missileVisuals = new Map<string, MissileVisual>();
+  private fallingWrecks: FallingWreck[] = [];
   private debrisParts: DebrisPart[] = [];
   private lockState = { target: '', pct: 0, ready: false, ammo: 0, reason: '' };
   private lastLockRequest = 0;
@@ -831,16 +852,70 @@ export class Game {
         break;
       case 'dmg':
         if (m.id === this.myId) {
+          const now = performance.now();
+          const before = this.hp;
           this.hp = m.hp;
-          this.ui.damageFlash();
-          this.sound.hurt();
-          this.shake = Math.min(1.4, this.shake + (m.zone === 'engine' ? 0.55 : 0.35));
+          const dmg = Math.max(1, before - m.hp);
+          const severity = clamp(dmg / 42, 0.35, 1.5);
+          const hit = new THREE.Vector3(m.p[0], m.p[1], m.p[2]);
+
+          // Directional feedback: kick the camera away from the hit, jolt the
+          // roll slightly and flash an arrow toward the impact.
+          const cam = this.world.camera;
+          const toHit = hit.clone().sub(cam.position);
+          const hitDist = Math.max(1, toHit.length());
+          toHit.multiplyScalar(1 / hitDist);
+          const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+          const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+          const angle = Math.atan2(toHit.dot(right), toHit.dot(up));
+          this.hitKick.addScaledVector(toHit, -severity * 1.7);
+          if (this.hitKick.length() > 3) this.hitKick.setLength(3);
+          this.hitKickRoll += (Math.random() - 0.5) * severity * 0.05;
+          this.ui.hitDirection(angle, severity);
+          this.ui.damageFlash(severity);
+          this.shake = Math.min(1.6, this.shake + severity * (m.zone === 'engine' ? 0.5 : 0.34));
+          // A small physical jolt through the airframe, not just the camera.
+          const jolt = new THREE.Quaternion().setFromEuler(
+            new THREE.Euler(
+              (Math.random() - 0.5) * 0.035 * severity,
+              (Math.random() - 0.5) * 0.035 * severity,
+              (Math.random() - 0.5) * 0.05 * severity,
+            ),
+          );
+          const jolted = new THREE.Quaternion(this.q[0], this.q[1], this.q[2], this.q[3]).multiply(jolt);
+          this.q = [jolted.x, jolted.y, jolted.z, jolted.w];
+          const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+          if (this.touchMode && navigator.vibrate && (!activation || activation.isActive) && now - this.lastVibrate > 90) {
+            this.lastVibrate = now;
+            navigator.vibrate(Math.round(18 + severity * 46));
+          }
+          if (severity > 0.75 || now - this.lastHurtSound > 220) {
+            this.lastHurtSound = now;
+            this.sound.hurt();
+          } else {
+            this.sound.hit(m.zone ?? 'fuselage');
+          }
+
           const local = qRotate(qConj(this.visualQ), sub(m.p, this.pos));
           this.ownMesh?.addHole(local, m.zone ?? 'fuselage');
           const ownChance = Math.min(0.7, 0.16 + planeOf(this.myPlane).dmg / 40);
           if (this.ownMesh && Math.random() < ownChance) {
             this.detachDebris(this.ownMesh, m.zone ?? 'fuselage', this.pos, this.visualQ, this.vel);
           }
+          // Visible impact on the airframe itself.
+          this.hitSpark(hit);
+          this.muzzleAt(m.p, '#ffcf86', 0.6);
+          this.addParticle(
+            hit.clone(),
+            new THREE.Vector3((Math.random() - 0.5) * 3, 1 + Math.random() * 2, (Math.random() - 0.5) * 3),
+            0.55,
+            1.3,
+            4.5,
+            this.smokeTex,
+            false,
+            0x4c4e50,
+            0.5,
+          );
         } else {
           const r = this.remotes.get(m.id);
           if (r) {
@@ -967,6 +1042,8 @@ export class Game {
     this.roll = 0;
     this.shake = 0;
     this.shakePhase = 0;
+    this.hitKick.set(0, 0, 0);
+    this.hitKickRoll = 0;
     this.buffetPhase = 0;
     this.hp = spec.hp;
     this.maxHp = spec.hp;
@@ -1033,6 +1110,8 @@ export class Game {
     this.roll = 0;
     this.shake = 0;
     this.shakePhase = 0;
+    this.hitKick.set(0, 0, 0);
+    this.hitKickRoll = 0;
     this.buffetPhase = 0;
     this.stallAmount = 0;
     this.stallHoldUntil = 0;
@@ -1351,6 +1430,19 @@ export class Game {
           const { pan, dist: blastDist } = this.soundPos(m.pos);
           this.sound.splash(1, pan, blastDist);
         }
+      } else if (
+        victim &&
+        m.reason !== 'terrain' &&
+        m.reason !== 'hangar' &&
+        this.startFallingWreck(victim, m)
+      ) {
+        // The airframe is now a burning wreck: let it spiral down and explode
+        // where it lands instead of popping immediately.
+        if (d < 1300) {
+          const { pan, dist: blastDist } = this.soundPos(m.pos);
+          this.sound.explosion(0.6, pan, blastDist);
+        }
+        if (!own && d < 700) this.shake = Math.max(this.shake, 0.85 * (1 - d / 700));
       } else {
         this.explode(m.pos, 1);
         this.spawnWreck(m.pos, vq, m.victimPlane, wreckVel);
@@ -2231,6 +2323,16 @@ export class Game {
       this.camLook.lerp(lookTarget, 1 - Math.exp(-dt * 10));
       cam.lookAt(this.camLook);
 
+      // Directional damage kick, then a small camera roll jolt.
+      if (this.hitKick.lengthSq() > 0.0001) {
+        cam.position.add(this.hitKick);
+        this.hitKick.multiplyScalar(Math.exp(-dt * 11));
+      }
+      if (Math.abs(this.hitKickRoll) > 0.0002) {
+        cam.rotateZ(this.hitKickRoll);
+        this.hitKickRoll *= Math.exp(-dt * 9);
+      }
+
       // Smooth sinusoidal shake; no per-frame random vibration.
       if (this.shake > 0.002) {
         this.shakePhase += dt * 42;
@@ -2574,6 +2676,245 @@ export class Game {
       }
     }
   }
+
+  /**
+   * Keep the victim's airframe in the world as a burning wreck instead of
+   * popping it into loose debris. The clone shares geometry/materials with the
+   * live aircraft, so it costs object wrappers only.
+   */
+  private startFallingWreck(victim: Remote, m: Extract<ServerMsg, { t: 'kill' }>): boolean {
+    // Clone even when a snapshot already hid the mesh this frame.
+    while (this.fallingWrecks.length >= 4) {
+      const oldest = this.fallingWrecks.shift();
+      if (oldest) this.finishFallingWreck(oldest, false);
+    }
+    const group = victim.mesh.group.clone(true) as THREE.Group;
+    group.visible = true;
+    group.position.copy(victim.pos);
+    if (group.position.y < 1) group.position.set(m.pos[0], m.pos[1], m.pos[2]);
+    group.quaternion.copy(victim.quat);
+    this.world.scene.add(group);
+
+    const spec = planeOf(victim.plane);
+    const jet = spec.model.kind === 'jet';
+    const flames: Array<{ sprite: THREE.Sprite; base: number }> = [];
+    const localPoints: Vec3[] = jet
+      ? [
+          [0, 0.5, 3.3],
+          [0, 0.25, 1.5],
+        ]
+      : [
+          [0, 0.4, -2.6],
+          [0, 0.5, 0.4],
+        ];
+    for (const local of localPoints) {
+      const material = new THREE.SpriteMaterial({
+        map: this.fireTex,
+        color: 0xffa64c,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const sprite = new THREE.Sprite(material);
+      sprite.position.set(local[0], local[1], local[2]);
+      const base = 3.2 + Math.random() * 1.1;
+      sprite.scale.set(base, base * 1.35, 1);
+      group.add(sprite);
+      flames.push({ sprite, base });
+    }
+
+    const vv = this.remoteVelocity(victim);
+    const speed = Math.hypot(vv[0], vv[1], vv[2]);
+    const dir = speed > 4 ? norm(vv) : qForward(victim.quat.toArray() as Quat);
+    const vel = new THREE.Vector3(dir[0], dir[1], dir[2]).multiplyScalar(Math.max(22, speed * 0.62));
+
+    this.fallingWrecks.push({
+      group,
+      vel,
+      spin: new THREE.Vector3(0.55 + Math.random() * 0.9, 0.35 + Math.random() * 0.7, 1.8 + Math.random() * 2.4),
+      age: 0,
+      maxAge: 18,
+      plane: victim.plane,
+      jet,
+      phase: Math.random() * Math.PI * 2,
+      lastTrail: 0,
+      nextBlast: performance.now() + 450 + Math.random() * 500,
+      nextDebris: performance.now() + 320 + Math.random() * 420,
+      flames,
+    });
+
+    // Immediate hit feedback at the kill point; the big blast waits for impact.
+    const p = new THREE.Vector3(m.pos[0], m.pos[1], m.pos[2]);
+    this.muzzleAt(m.pos, '#ffd39a', 1.6);
+    this.hitSpark(p);
+    for (let i = 0; i < 5; i++) {
+      this.addParticle(
+        p.clone().add(new THREE.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 4)),
+        new THREE.Vector3((Math.random() - 0.5) * 6, 2 + Math.random() * 4, (Math.random() - 0.5) * 6),
+        0.45 + Math.random() * 0.3,
+        2.2,
+        8,
+        this.fireTex,
+        true,
+        0xffbe6a,
+        0.9,
+        true,
+      );
+    }
+    return true;
+  }
+
+  private updateFallingWrecks(dt: number, now: number) {
+    for (let i = this.fallingWrecks.length - 1; i >= 0; i--) {
+      const w = this.fallingWrecks[i];
+      w.age += dt;
+
+      // Gravity, drag and a rolling spiral.
+      w.vel.y -= 22 * dt;
+      w.vel.multiplyScalar(1 - dt * 0.2);
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(w.group.quaternion);
+      w.vel.addScaledVector(right, Math.sin(w.age * 2.7 + w.phase) * 32 * dt);
+      w.group.position.addScaledVector(w.vel, dt);
+      const spinQ = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(w.spin.x * dt, w.spin.y * dt, w.spin.z * dt, 'XYZ'),
+      );
+      w.group.quaternion.multiply(spinQ);
+
+      for (const f of w.flames) {
+        const k = 0.82 + Math.random() * 0.4;
+        const b = f.base * k;
+        f.sprite.scale.set(b, b * 1.35, 1);
+        (f.sprite.material as THREE.SpriteMaterial).opacity = 0.5 + Math.random() * 0.4;
+      }
+
+      if (now - w.lastTrail > 42) {
+        w.lastTrail = now;
+        const nozzle = new THREE.Vector3(0, 0.4, w.jet ? 3.2 : -2.6)
+          .applyQuaternion(w.group.quaternion)
+          .add(w.group.position);
+        const jitter = () => (Math.random() - 0.5) * 3;
+        this.addParticle(
+          nozzle,
+          new THREE.Vector3(jitter(), 1.2 + Math.random() * 2.4, jitter()),
+          2.8 + Math.random() * 0.8,
+          3.4,
+          20 + Math.random() * 5,
+          this.smokeTex,
+          false,
+          0x252728,
+          0.58,
+          true,
+          0.65,
+        );
+        if (Math.random() < 0.85) {
+          this.addParticle(
+            nozzle,
+            new THREE.Vector3(jitter() * 2, 0.8 + Math.random(), jitter() * 2),
+            0.32 + Math.random() * 0.2,
+            2.6,
+            9 + Math.random() * 4,
+            this.fireTex,
+            true,
+            0xffb057,
+            0.9,
+            true,
+          );
+        }
+      }
+
+      if (now >= w.nextBlast) {
+        w.nextBlast = now + 600 + Math.random() * 900;
+        const p = w.group.position.clone();
+        this.muzzleAt([p.x, p.y, p.z], '#ffd39a', 1.3 + Math.random() * 0.5);
+        for (let k = 0; k < 4; k++) {
+          this.addParticle(
+            p.clone(),
+            new THREE.Vector3((Math.random() - 0.5) * 7, 1 + Math.random() * 5, (Math.random() - 0.5) * 7),
+            0.5 + Math.random() * 0.35,
+            2.4,
+            8,
+            this.fireTex,
+            true,
+            0xffc26b,
+            0.9,
+            true,
+          );
+        }
+        const { pan, dist } = this.soundPos([p.x, p.y, p.z]);
+        if (dist < 750) this.sound.explosion(0.2 + Math.random() * 0.15, pan, dist);
+      }
+
+      if (now >= w.nextDebris) {
+        w.nextDebris = now + 420 + Math.random() * 650;
+        this.shedWreckChunk(w);
+      }
+
+      const ground = terrainHeightAt(w.group.position.x, w.group.position.z);
+      const floor = ground > 0.5 ? ground : 0.6;
+      if (w.group.position.y <= floor + 1.2) {
+        this.finishFallingWreck(w, true);
+        this.fallingWrecks.splice(i, 1);
+        continue;
+      }
+      if (w.age > w.maxAge) {
+        this.finishFallingWreck(w, false);
+        this.fallingWrecks.splice(i, 1);
+      }
+    }
+  }
+
+  private shedWreckChunk(w: FallingWreck) {
+    const spec = planeOf(w.plane);
+    const s = spec.model.scale;
+    const palette = [spec.body, spec.accent, '#1c2125'];
+    const mesh = new THREE.Mesh(this.wreckGeo, this.wreckMaterial(palette[Math.floor(Math.random() * palette.length)]));
+    mesh.position.copy(w.group.position);
+    mesh.scale.set(0.3 * s + Math.random() * 0.35, 0.26 * s + Math.random() * 0.3, 0.45 * s + Math.random() * 0.5);
+    mesh.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+    mesh.castShadow = true;
+    this.world.scene.add(mesh);
+    this.wrecks.push({
+      mesh,
+      vel: new THREE.Vector3(
+        w.vel.x * 0.85 + (Math.random() - 0.5) * 9,
+        w.vel.y * 0.7 + (Math.random() - 0.5) * 7,
+        w.vel.z * 0.85 + (Math.random() - 0.5) * 9,
+      ),
+      spin: new THREE.Vector3((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10),
+      life: 3 + Math.random() * 2,
+      maxLife: 5,
+    });
+  }
+
+  private finishFallingWreck(w: FallingWreck, impact: boolean) {
+    const p = w.group.position;
+    const pos: Vec3 = [p.x, Math.max(1, p.y), p.z];
+    const q: Quat = [w.group.quaternion.x, w.group.quaternion.y, w.group.quaternion.z, w.group.quaternion.w];
+    const vel: Vec3 = [w.vel.x, w.vel.y, w.vel.z];
+    const overWater = terrainHeightAt(pos[0], pos[2]) <= 0.5;
+    if (impact) {
+      if (overWater) {
+        this.splash(pos, 1.6);
+        this.spawnWreck(pos, q, w.plane, vel, 0.7);
+      } else {
+        this.explode(pos, 1.35);
+        this.spawnWreck(pos, q, w.plane, vel, 1.25);
+      }
+      const { pan, dist } = this.soundPos(pos);
+      if (dist < 1600) {
+        if (overWater) this.sound.splash(1, pan, dist);
+        else this.sound.explosion(1, pan, dist);
+      }
+      if (dist < 900) this.shake = Math.max(this.shake, 1.1 * (1 - dist / 900));
+    } else {
+      this.explode(pos, 0.9);
+    }
+    this.world.scene.remove(w.group);
+    for (const f of w.flames) (f.sprite.material as THREE.SpriteMaterial).dispose();
+    w.flames.length = 0;
+  }
+
   private hitSpark(pos: THREE.Vector3) {
     for (let i = 0; i < 5; i++) {
       const vel = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(16 + Math.random() * 26);
@@ -2955,6 +3296,7 @@ export class Game {
         closure: dot(sub(this.vel, tv), to),
       };
     }
+    this.ui.setHealthWarn(hpTarget / Math.max(1, this.maxHp));
     this.ui.updateFlight({
       speed: this.speed,
       throttle: this.throttle,
@@ -3044,6 +3386,7 @@ export class Game {
     this.updateBullets(dt);
     this.updateParticles(dt);
     this.updateWrecks(dt);
+    this.updateFallingWrecks(dt, now);
     this.updateDebris(dt);
     this.updatePendingBlasts(now);
     this.updateRipples(dt);

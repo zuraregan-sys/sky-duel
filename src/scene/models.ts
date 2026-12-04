@@ -114,7 +114,7 @@ interface Station {
   y?: number;
 }
 
-function loftBody(stations: Station[], segments = 20): THREE.BufferGeometry {
+function loftBody(stations: Station[], segments = 28): THREE.BufferGeometry {
   const pos: number[] = [];
   const uv: number[] = [];
   const idx: number[] = [];
@@ -195,8 +195,8 @@ function wingDihedral(style: WingStyle, x: number): number {
 }
 
 function wingGeometry(cfg: WingCfg): THREE.BufferGeometry {
-  const S = 20;
-  const P = 14;
+  const S = 26;
+  const P = 18;
   const pos: number[] = [];
   const uv: number[] = [];
   const idx: number[] = [];
@@ -628,6 +628,14 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   wingR.position.set(0.38, cfg.wingPos.y, cfg.wingPos.z);
   damageSurfaces.push(wingL, wingR);
 
+  // Smooth wing-root fairings hide the body/wing intersection seam.
+  for (const side of [-1, 1]) {
+    const fairing = add(new THREE.SphereGeometry(1, 18, 12), bodyMat);
+    fairing.scale.set(0.72, 0.34, 1.85);
+    fairing.position.set(side * 0.62, cfg.wingPos.y + 0.015, cfg.wingPos.z - 0.1);
+    damageSurfaces.push(fairing);
+  }
+
   // Spitfire-style under-wing radiator/oil-cooler housings.
   if (cfg.radiators) {
     for (const side of [-1, 1]) {
@@ -681,10 +689,10 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   }
 
   // ---------------------------------------------------------- cockpit
-  const canopy = add(new THREE.SphereGeometry(0.58, 18, 12), glassMat);
+  const canopy = add(new THREE.SphereGeometry(0.58, 24, 16), glassMat);
   canopy.scale.set(cfg.canopy.sx, cfg.canopy.sy, cfg.canopy.sz);
   canopy.position.set(0, 0.78, cfg.canopy.z);
-  const pilot = add(new THREE.SphereGeometry(0.22, 10, 10), darkMat);
+  const pilot = add(new THREE.SphereGeometry(0.22, 12, 10), darkMat);
   pilot.position.set(0, 0.8, cfg.canopy.z + 0.12);
   const visor = add(new THREE.BoxGeometry(0.28, 0.07, 0.05), metalMat);
   visor.position.set(0, 0.83, cfg.canopy.z - 0.12);
@@ -863,7 +871,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   const glows: THREE.Mesh[] = [];
   let prop: THREE.Object3D = new THREE.Group();
   if (cfg.prop) {
-    const spinner = add(new THREE.ConeGeometry(cfg.cowl ? 0.28 : 0.3, 0.85, 14), accentMat);
+    const spinner = add(new THREE.ConeGeometry(cfg.cowl ? 0.28 : 0.3, 0.85, 20), accentMat);
     spinner.rotation.x = -Math.PI / 2;
     spinner.position.z = cfg.prop.z + 0.32;
     const propGroup = new THREE.Group();
@@ -872,7 +880,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     bladeShape.quadraticCurveTo(0.17, 1.1, 0.075, 2.45);
     bladeShape.lineTo(-0.055, 2.45);
     bladeShape.quadraticCurveTo(-0.13, 1.1, 0, 0);
-    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.055, bevelEnabled: false, curveSegments: 6 });
+    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.055, bevelEnabled: false, curveSegments: 8 });
     bladeGeo.scale(1, cfg.prop.radius / 2.45, 1);
     for (let i = 0; i < cfg.prop.blades; i++) {
       const blade = new THREE.Mesh(bladeGeo, darkMat);
@@ -896,7 +904,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     g.add(propGroup);
     prop = propGroup;
   } else if (cfg.nozzles) {
-    const nozzleGeo = new THREE.CylinderGeometry(cfg.nozzles.r * 0.86, cfg.nozzles.r, 0.75, 14, 1, true);
+    const nozzleGeo = new THREE.CylinderGeometry(cfg.nozzles.r * 0.86, cfg.nozzles.r, 0.75, 20, 1, true);
     nozzleGeo.rotateX(Math.PI / 2);
     for (const x of cfg.nozzles.xs) {
       const nozzle = add(nozzleGeo, metalMat);

@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { LANDMARKS, coastlineRadius, landHeightAt, type Landmass } from '../../shared/terrain';
 import type { WeatherKind } from '../../shared/protocol';
 import { makeSkyEnvironment } from './environment';
@@ -92,8 +97,6 @@ function makeSky(): THREE.Mesh {
         float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
         c += (dither - 0.5) / 220.0;
         gl_FragColor = vec4(c, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
       }
     `,
   });
@@ -311,6 +314,11 @@ export class World {
   private rain!: THREE.LineSegments;
   private rainMat!: THREE.LineBasicMaterial;
   private shoreMat!: THREE.ShaderMaterial;
+  private composer!: EffectComposer;
+  private bloomPass!: UnrealBloomPass;
+  private gradePass!: ShaderPass;
+  private isTouch = false;
+  private slowFrames = 0;
   private rainDrops: Array<{ x: number; y: number; z: number; len: number; speed: number }> = [];
   private rainPositions!: Float32Array;
   private bolts: Array<{ line: THREE.Line; life: number; max: number }> = [];
@@ -352,6 +360,7 @@ export class World {
     const touch =
       window.matchMedia('(pointer: coarse)').matches ||
       (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    this.isTouch = touch;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -363,7 +372,7 @@ export class World {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 1.2, 16000);
     this.camera.position.set(0, 430, 60);
@@ -371,6 +380,57 @@ export class World {
     this.scene.fog = new THREE.Fog(FOG_COLOR, FOG_NEAR, FOG_FAR);
     this.scene.environment = makeSkyEnvironment(this.renderer);
     this.scene.environmentIntensity = 0.65;
+
+    // HDR pipeline: multisampled scene target -> bloom -> ACES output -> grade.
+    const hdrTarget = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType,
+      samples: touch ? 2 : 4,
+    });
+    this.composer = new EffectComposer(this.renderer, hdrTarget);
+    this.composer.setSize(window.innerWidth, window.innerHeight);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      touch ? 0.32 : 0.42,
+      touch ? 0.4 : 0.42,
+      touch ? 1.05 : 1.04,
+    );
+    this.bloomPass.enabled = true;
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
+    this.gradePass = new ShaderPass({
+      uniforms: { tDiffuse: { value: null }, uStorm: { value: 0 } },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D tDiffuse;
+        uniform float uStorm;
+        varying vec2 vUv;
+        void main() {
+          vec4 c = texture2D(tDiffuse, vUv);
+          vec3 col = c.rgb;
+          float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          // Cool shadows, warm highlights.
+          col = mix(col, col * vec3(0.94, 0.99, 1.06), (1.0 - l) * 0.28);
+          col = mix(col, col * vec3(1.06, 1.0, 0.94), l * 0.22);
+          col = (col - 0.5) * 1.05 + 0.5;
+          float g = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          col = mix(vec3(g), col, 1.1);
+          vec2 q = vUv - 0.5;
+          float vig = smoothstep(0.32, 0.95, length(q) * 1.35);
+          col *= 1.0 - vig * (0.3 + uStorm * 0.12);
+          float grain = fract(sin(dot(vUv, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+          col += grain * 0.012;
+          gl_FragColor = vec4(clamp(col, 0.0, 1.0), c.a);
+        }
+      `,
+    });
+    this.composer.addPass(this.gradePass);
 
     this.sky = makeSky();
     this.sky.frustumCulled = false;
@@ -540,8 +600,6 @@ export class World {
           col = mix(col, uFogColor, fog);
 
           gl_FragColor = vec4(col, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
         }
       `,
       side: THREE.DoubleSide,
@@ -598,8 +656,6 @@ export class World {
           col = mix(col, vec3(0.88, 0.96, 0.96), foam * 0.8);
           float alpha = (1.0 - smoothstep(0.05, 0.9, r)) * 0.58 + foam * 0.25;
           gl_FragColor = vec4(col, min(alpha, 0.82));
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
         }
       `,
     });
@@ -1151,6 +1207,7 @@ export class World {
     (wu.uHorizon.value as THREE.Color).lerpColors(clear.waterHorizon, storm.waterHorizon, mix);
     (wu.uSunColor.value as THREE.Color).lerpColors(clear.waterSun, storm.waterSun, mix);
     wu.uStorm.value = mix;
+    this.gradePass.uniforms.uStorm.value = mix;
 
     const cu = this.cloudMat.uniforms;
     (cu.uShade.value as THREE.Color).lerpColors(clear.cloud, storm.cloud, mix);
@@ -1196,10 +1253,17 @@ export class World {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.composer.setSize(window.innerWidth, window.innerHeight);
   }
 
   update(dt: number, focus: THREE.Vector3) {
     this.time += dt;
+    // On touch hardware, drop the bloom pass if the game stays below ~38fps.
+    if (this.isTouch && this.bloomPass.enabled) {
+      if (dt > 0.026) this.slowFrames++;
+      else this.slowFrames = Math.max(0, this.slowFrames - 1);
+      if (this.slowFrames > 120) this.bloomPass.enabled = false;
+    }
     this.sky.position.copy(this.camera.position);
     this.sunTarget.position.copy(focus);
     this.sun.position.set(focus.x + 700, focus.y + 900, focus.z + 420);
@@ -1210,6 +1274,6 @@ export class World {
   }
 
   render() {
-    this.renderer.render(this.scene, this.camera);
+    this.composer.render();
   }
 }

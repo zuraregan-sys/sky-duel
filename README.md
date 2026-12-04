@@ -120,7 +120,7 @@ Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owne
 
 The hangar shows a live 3D inspection stage: each card carries a rendered thumbnail of the actual airframe, hovering swaps the spinning model on the turntable, and **LAUNCH** redeploys without leaving the screen. Aircraft are ordered worst to best by level, price and overall stats (speed, agility, firepower and hull), with modest per-tier gains so a newer plane is an advantage rather than an auto-win.
 
-Every aircraft card and the stage itself have an **INSPECT** button. It expands the stage into a full-screen inspection podium: the camera dollies in, the aircraft can be dragged to rotate and tilt, the mouse wheel zooms, and **BACK**/Esc returns to the hangar. The same model, materials and lighting are used in the cards, the podium and gameplay.
+Every aircraft card has an **INSPECT** button. It expands the stage into a full-screen inspection podium: the camera dollies in, the aircraft can be dragged to rotate and tilt, the mouse wheel zooms, and **BACK**/Esc returns to the hangar. The same model, materials and lighting are used in the cards, the podium and gameplay.
 
 ## World and effects
 

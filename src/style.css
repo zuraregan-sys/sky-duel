@@ -492,14 +492,6 @@ kbd {
   pointer-events: none;
 }
 
-.stage-inspect {
-  position: absolute;
-  right: 14px;
-  bottom: 14px;
-  z-index: 2;
-  pointer-events: auto;
-}
-
 .inspect-back {
   position: absolute;
   top: 16px;
@@ -567,8 +559,7 @@ kbd {
   font-size: 14px;
 }
 
-#hangar.inspecting .stage-hint,
-#hangar.inspecting .stage-inspect {
+#hangar.inspecting .stage-hint {
   display: none;
 }
 

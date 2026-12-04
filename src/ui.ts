@@ -137,7 +137,6 @@ export class UI {
     this.el['share-btn'].addEventListener('click', () => void this.shareGame());
     this.el['hangar-close'].addEventListener('click', () => this.onCloseHangar());
     this.el['hangar-launch'].addEventListener('click', () => this.onLaunch());
-    this.el['inspect-open'].addEventListener('click', () => this.openInspect());
     this.el['inspect-back'].addEventListener('click', () => this.closeInspect());
     document.addEventListener(
       'keydown',
@@ -184,11 +183,9 @@ export class UI {
       else if (btn.dataset.action === 'select') this.onSelect(plane);
     });
     this.el['plane-grid'].addEventListener('pointerover', (e) => {
+      if (this.inspecting) return;
       const card = (e.target as HTMLElement).closest<HTMLElement>('[data-plane-id]');
       if (card) this.inspectPlane(card.dataset.planeId!, true);
-    });
-    this.el['plane-grid'].addEventListener('pointerleave', () => {
-      if (this.profile) this.inspectPlane(this.profile.plane, false);
     });
     this.el['name-input'].addEventListener('keydown', (e) => {
       if ((e as KeyboardEvent).key === 'Enter') this.onPlay();
@@ -307,7 +304,6 @@ export class UI {
         <p data-el="stage-tag">Bare-metal legend.</p>
       </div>
       <div class="stage-hint" data-i18n="hangar.hint">HOVER AN AIRCRAFT TO INSPECT · CLICK TO SPIN FASTER</div>
-      <button class="btn ghost small stage-inspect" data-el="inspect-open" id="inspect-open" data-i18n="hangar.inspect">INSPECT</button>
       <button class="btn ghost small inspect-back hidden" data-el="inspect-back" id="inspect-back" data-i18n="hangar.inspectBack">BACK TO HANGAR</button>
       <div class="inspect-hint hidden" data-el="inspect-hint" id="inspect-hint" data-i18n="hangar.inspectHint">DRAG TO ROTATE · SCROLL TO ZOOM</div>
     </div>
@@ -633,6 +629,7 @@ export class UI {
     const finish = () => {
       this.el['hangar'].classList.remove('inspecting');
       this.inspectTimer = undefined;
+      if (this.profile && !this.inspecting) this.inspectPlane(this.profile.plane, false);
     };
     if (immediate) finish();
     else this.inspectTimer = window.setTimeout(finish, 650);

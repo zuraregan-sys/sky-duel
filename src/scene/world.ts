@@ -1031,13 +1031,14 @@ export class World {
         varying float vFog;
         varying float vDist;
         varying float vAlt;
+        varying float vClear;
         void main() {
           vec4 center = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
           vec4 mvCenter = modelViewMatrix * center;
           float sx = length(instanceMatrix[0].xyz);
           float sy = length(instanceMatrix[1].xyz);
           // Storm build: the whole cloud field swells into a dense overcast.
-          float grow = 1.0 + uBuild * 1.15;
+          float grow = 1.0 + uBuild * 0.45;
           sx *= grow;
           sy *= grow;
           // Only a slight roll, so the flat base and domed top stay upright.
@@ -1056,6 +1057,10 @@ export class World {
 
           vSeed = aSeed;
           vDist = length(mvCenter.xyz);
+          // Keep a clear bubble around the camera: the cloud fades out when its
+          // bulk gets close, instead of putting the player inside a white-out.
+          float cloudRadius = 0.5 * length(vec2(sx, sy));
+          vClear = smoothstep(cloudRadius * 0.9 + 80.0, cloudRadius * 1.5 + 350.0, vDist);
           vFog = smoothstep(2600.0, 7600.0, vDist);
           vAlt = clamp(center.y / 2200.0, 0.0, 1.0);
           vec3 sunView = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
@@ -1076,6 +1081,7 @@ export class World {
         varying float vFog;
         varying float vDist;
         varying float vAlt;
+        varying float vClear;
         void main() {
           vec4 tex = texture2D(uTex, vUv);
           float a = tex.a;
@@ -1104,6 +1110,7 @@ export class World {
           col = mix(col, uFogColor, vFog * 0.94);
           a *= 1.0 - vFog * 0.9;
           a *= smoothstep(25.0, 150.0, vDist);
+          a *= vClear;
           a *= uOpacity * (0.78 + vSeed * 0.22);
           gl_FragColor = vec4(col, a);
         }
@@ -1166,9 +1173,9 @@ export class World {
       const r = 250 + Math.sqrt(Math.random()) * 7800;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
-      const y = 1150 + Math.random() * 620;
+      const y = 2000 + Math.random() * 500;
       const w = 1500 + Math.random() * 1700;
-      const h = 700 + Math.random() * 620;
+      const h = 380 + Math.random() * 250;
       const rot = (Math.random() - 0.5) * 0.12;
       base[i * 6] = x;
       base[i * 6 + 1] = y;
@@ -1198,9 +1205,11 @@ export class World {
     const dummy = this.overcastDummy;
     for (let i = 0; i < inst.count; i++) {
       const o = i * 6;
-      dummy.position.set(base[o], base[o + 1], base[o + 2]);
+      const h = base[o + 4];
+      // Grow upward from the cloud base so the deck never sinks onto the player.
+      dummy.position.set(base[o], base[o + 1] - h * 0.5 + (h * s) * 0.5, base[o + 2]);
       dummy.rotation.set(0, 0, base[o + 5]);
-      dummy.scale.set(base[o + 3] * s, base[o + 4] * s, 1);
+      dummy.scale.set(base[o + 3] * s, h * s, 1);
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
     }

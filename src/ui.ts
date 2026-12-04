@@ -268,7 +268,7 @@ export class UI {
       <div class="hullbar"><i data-el="hud-hp"></i></div>
     </div>
     <div class="ammo panel">
-      <div class="ammo-head"><span>CANNONS</span><b data-el="hud-ammo">240</b></div>
+      <div class="ammo-head"><span>CANNONS</span><b data-el="hud-ammo">90</b></div>
       <div class="ammobar"><i data-el="hud-ammo-fill"></i></div>
       <div class="reload hidden" data-el="hud-reload">RELOADING <i></i></div>
     </div>
@@ -545,7 +545,7 @@ export class UI {
     const reloadBar = this.el['hud-reload'].querySelector('i') as HTMLElement | null;
     if (reloadBar) reloadBar.style.width = `${Math.round(f.reloadPct * 100)}%`;
     this.el['hud-plane'].textContent = PLANE_BY_ID[f.plane]?.short || f.plane.toUpperCase();
-    this.el['hud-ammo'].classList.toggle('low', f.ammo <= 40);
+    this.el['hud-ammo'].classList.toggle('low', f.ammo <= Math.max(8, f.maxAmmo * 0.25));
     this.el['hud-speed'].classList.toggle('stalling', f.stall > 0.12);
     this.el['hud-g'].textContent = f.gforce.toFixed(1);
     this.el['hud-g'].classList.toggle('high', f.gforce > 7.5);

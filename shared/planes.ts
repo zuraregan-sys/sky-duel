@@ -31,6 +31,8 @@ export interface PlaneSpec {
   dmg: number;
   /** Shots per second. */
   fireRate: number;
+  /** Trigger pulls (salvos) carried before reloading. */
+  ammo: number;
   /** Number of barrels that fire together (visual salvo). */
   guns: number;
   /** Human-readable armament, e.g. "6 x .50 CAL". */
@@ -59,6 +61,7 @@ export const PLANES: PlaneSpec[] = [
     hp: 105,
     dmg: 9.5,
     fireRate: 6,
+    ammo: 90,
     guns: 6,
     gunLabel: '6 x .50 CAL',
     bulletSpeed: 430,
@@ -82,6 +85,7 @@ export const PLANES: PlaneSpec[] = [
     hp: 108,
     dmg: 9.8,
     fireRate: 6.2,
+    ammo: 78,
     guns: 6,
     gunLabel: '2 x 20MM + 4 x .303',
     bulletSpeed: 440,
@@ -105,6 +109,7 @@ export const PLANES: PlaneSpec[] = [
     hp: 112,
     dmg: 10.2,
     fireRate: 6.4,
+    ammo: 72,
     guns: 4,
     gunLabel: '2 x 20MM + 2 x 7.7MM',
     bulletSpeed: 450,
@@ -128,6 +133,7 @@ export const PLANES: PlaneSpec[] = [
     hp: 118,
     dmg: 10.8,
     fireRate: 6.6,
+    ammo: 92,
     guns: 6,
     gunLabel: '6 x .50 CAL',
     bulletSpeed: 460,
@@ -151,6 +157,7 @@ export const PLANES: PlaneSpec[] = [
     hp: 122,
     dmg: 11.4,
     fireRate: 6.9,
+    ammo: 96,
     guns: 6,
     gunLabel: '6 x .50 CAL',
     bulletSpeed: 480,
@@ -174,6 +181,7 @@ export const PLANES: PlaneSpec[] = [
     hp: 126,
     dmg: 12,
     fireRate: 7.1,
+    ammo: 80,
     guns: 3,
     gunLabel: '1 x 37MM + 2 x 23MM',
     bulletSpeed: 495,
@@ -197,6 +205,7 @@ export const PLANES: PlaneSpec[] = [
     hp: 132,
     dmg: 12.6,
     fireRate: 7.3,
+    ammo: 76,
     guns: 1,
     gunLabel: '1 x 20MM VULCAN',
     bulletSpeed: 510,
@@ -220,6 +229,7 @@ export const PLANES: PlaneSpec[] = [
     hp: 138,
     dmg: 13.2,
     fireRate: 7.5,
+    ammo: 80,
     guns: 1,
     gunLabel: '1 x 20MM VULCAN',
     bulletSpeed: 525,

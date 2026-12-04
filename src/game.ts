@@ -44,8 +44,7 @@ import {
   type Systems,
 } from '../shared/damage';
 
-const MAX_AMMO = 260;
-const RELOAD_MS = 3300;
+const RELOAD_MS = 2800;
 const RESPAWN_MS = 4200;
 const HIT_RADIUS = 10.5;
 const WORLD_SOFT_LIMIT = 6100;
@@ -189,7 +188,8 @@ export class Game {
   private hp = 100;
   private maxHp = 100;
   private alive = false;
-  private ammo = MAX_AMMO;
+  private ammo = 0;
+  private maxAmmo = 90;
   private reloading = false;
   private reloadEnd = 0;
   private nextShot = 0;
@@ -689,7 +689,8 @@ export class Game {
     this.hp = spec.hp;
     this.maxHp = spec.hp;
     this.alive = true;
-    this.ammo = MAX_AMMO;
+    this.maxAmmo = spec.ammo;
+    this.ammo = this.maxAmmo;
     this.reloading = false;
     this.nextShot = 0;
     this.shake = 0;
@@ -737,7 +738,8 @@ export class Game {
     this.hp = hp;
     this.bank = 0;
     this.aim = qForward(this.q);
-    this.ammo = MAX_AMMO;
+    this.maxAmmo = planeOf(this.myPlane).ammo;
+    this.ammo = this.maxAmmo;
     this.reloading = false;
     this.crashAt = 0;
     this.systems = emptySystems();
@@ -833,7 +835,7 @@ export class Game {
     this.pendingLaunch = false;
     this.alive = false;
     this.firing = false;
-    this.ammo = MAX_AMMO;
+    this.ammo = this.maxAmmo;
     this.reloading = false;
     this.sound.setStall(false);
     this.ui.setStall(0);
@@ -1121,7 +1123,7 @@ export class Game {
 
     if (this.reloading && now >= this.reloadEnd) {
       this.reloading = false;
-      this.ammo = MAX_AMMO;
+      this.ammo = this.maxAmmo;
     }
 
     const engineP = engineFactor(this.systems);
@@ -1330,7 +1332,7 @@ export class Game {
   }
 
   private startReload(now: number) {
-    if (this.reloading || this.ammo >= MAX_AMMO) return;
+    if (this.reloading || this.ammo >= this.maxAmmo) return;
     this.reloading = true;
     this.reloadEnd = now + RELOAD_MS;
   }
@@ -2162,7 +2164,7 @@ export class Game {
       hp: hpTarget,
       maxHp: this.maxHp,
       ammo: this.ammo,
-      maxAmmo: MAX_AMMO,
+      maxAmmo: this.maxAmmo,
       reloading: this.reloading,
       reloadPct: this.reloading ? clamp(1 - (this.reloadEnd - now) / RELOAD_MS, 0, 1) : 0,
       plane: this.myPlane,

@@ -19,6 +19,7 @@ export const it: Dict = {
   'controls.aim': 'mira e vola',
   'controls.throttle': 'manetta',
   'controls.roll': 'rollio / schivata',
+  'controls.afterburner': 'postbruciatore',
   'controls.cannons': 'cannoni',
   'controls.missile': 'missile',
   'controls.reload': 'ricarica',
@@ -42,6 +43,7 @@ export const it: Dict = {
 
   'hud.kmh': 'KM/H',
   'hud.throttle': 'MANETTA',
+  'hud.afterburner': 'POSTBRUCIATORE',
   'hud.dec': 'GIÙ',
   'hud.inc': 'SU',
   'hud.alt': 'QUOTA',

@@ -23,6 +23,7 @@ export const en = {
   'controls.aim': 'aim & fly',
   'controls.throttle': 'throttle',
   'controls.roll': 'roll / dodge',
+  'controls.afterburner': 'afterburner',
   'controls.cannons': 'cannons',
   'controls.missile': 'missile',
   'controls.reload': 'reload',
@@ -48,6 +49,7 @@ export const en = {
   // ------------------------------------------------------------------ hud
   'hud.kmh': 'KM/H',
   'hud.throttle': 'THROTTLE',
+  'hud.afterburner': 'AFTERBURNER',
   'hud.dec': 'DEC',
   'hud.inc': 'INC',
   'hud.alt': 'ALT',

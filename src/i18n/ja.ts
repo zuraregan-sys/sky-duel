@@ -19,6 +19,7 @@ export const ja: Dict = {
   'controls.aim': '照準と飛行',
   'controls.throttle': 'スロットル',
   'controls.roll': 'ロール / 回避',
+  'controls.afterburner': 'アフターバーナー',
   'controls.cannons': '機関砲',
   'controls.missile': 'ミサイル',
   'controls.reload': 'リロード',
@@ -42,6 +43,7 @@ export const ja: Dict = {
 
   'hud.kmh': 'KM/H',
   'hud.throttle': 'スロットル',
+  'hud.afterburner': 'アフターバーナー',
   'hud.dec': '減',
   'hud.inc': '増',
   'hud.alt': '高度',

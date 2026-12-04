@@ -61,9 +61,9 @@ const BOT_NAMES = [
   'BOLT',
   'HORNET',
 ];
-const BOT_PLANES = ['mustang', 'spitfire', 'zero', 'corsair', 'sabre'];
+const BOT_PLANES = ['mustang', 'spitfire', 'zero', 'corsair', 'sabre', 'phantom', 'raptor', 'phantom', 'raptor'];
 const BATTLE_SIZE = 12;
-const WEATHER_MS = 600000;
+const WEATHER_MS = 300000;
 const WEATHER_CYCLE: WeatherKind[] = ['clear', 'cloudy', 'rain', 'storm', 'rain', 'cloudy'];
 const LIGHTNING_DAMAGE = 24;
 const LIGHTNING_HIT_CHANCE = 0.06;
@@ -91,6 +91,9 @@ interface BotState {
   extendDir: Vec3;
   extendNext: number;
   speedBias: number;
+  missileTarget: string;
+  missileLockAt: number;
+  missileCd: number;
 }
 
 interface Missile {
@@ -122,6 +125,9 @@ const makeBotState = (q: Quat): BotState => ({
   extendDir: [0, 0, -1],
   extendNext: rnd(4000, 9000),
   speedBias: rnd(0.72, 0.96),
+  missileTarget: '',
+  missileLockAt: 0,
+  missileCd: rnd(8000, 18000),
 });
 
 interface Player {
@@ -1140,7 +1146,7 @@ export class Arena {
       lastHit: new Map(),
       dmgBy: new Map(),
       systems: emptySystems(),
-      missilesLeft: 0,
+      missilesLeft: spec.missiles,
       lockTarget: '',
       lockSince: 0,
       lastLockSent: 0,
@@ -1310,6 +1316,71 @@ export class Arena {
         bs.fireCd = now + 460 + Math.random() * 240;
         this.botFire(target, p, spec, now);
       }
+    }
+
+    // Missile employment: missile-capable bots hold a lock for a moment and
+    // launch once the target stays inside the seeker envelope.
+    if (target && spec.missiles > 0 && p.missilesLeft > 0 && now >= bs.missileCd) {
+      const check = this.lockCheck(p, target, now);
+      if (check.ok && check.d >= MISSILE_MIN_RANGE) {
+        if (bs.missileTarget !== target.id) {
+          bs.missileTarget = target.id;
+          bs.missileLockAt = now + Math.max(2.4, check.lockTime + 0.6) * 1000;
+        }
+        if (now >= bs.missileLockAt) {
+          this.botLaunchMissile(p, target, now);
+          bs.missileCd = now + rnd(20000, 34000);
+          bs.missileTarget = '';
+          bs.missileLockAt = 0;
+        }
+      } else {
+        bs.missileTarget = '';
+        bs.missileLockAt = 0;
+      }
+    } else if (!target) {
+      bs.missileTarget = '';
+      bs.missileLockAt = 0;
+    }
+  }
+
+  private botLaunchMissile(p: Player, target: Player, now: number) {
+    const fwd = qForward(p.q);
+    const pos = add(p.pos, qRotate(p.q, [0, -0.4, 4]));
+    const missile: Missile = {
+      id: `msl-${++this.missileSeed}`,
+      ownerId: p.id,
+      targetId: target.id,
+      pos,
+      dir: fwd,
+      speed: p.speed + 80,
+      burn: MISSILE_BOOST,
+      age: 0,
+      seeker: true,
+    };
+    this.missiles.set(missile.id, missile);
+    p.missilesLeft--;
+    p.lastMissileAt = now;
+    this.broadcast({
+      t: 'msl',
+      id: missile.id,
+      o: p.id,
+      target: target.id,
+      p: pos,
+      d: fwd,
+      s: missile.speed,
+      burn: missile.burn,
+      seeker: missile.seeker,
+    });
+    const targetWs = this.playerSocket.get(target.id);
+    if (targetWs) {
+      this.send(targetWs, {
+        t: 'warn',
+        from: p.id,
+        pct: 1,
+        ready: true,
+        lockTime: 0,
+        missile: true,
+      });
     }
   }
 

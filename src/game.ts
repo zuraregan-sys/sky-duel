@@ -408,6 +408,11 @@ export class Game {
   private speed = 120;
   private throttle = 0.75;
   private throttleTarget = 0.75;
+  /** Afterburner fuel, 0..1, and the smoothed visual/thrust amount. */
+  private boost = 1;
+  private boostAmount = 0;
+  private boostLocked = false;
+  private touchBoost = false;
   private bank = 0;
   private roll = 0;
   private shakePhase = 0;
@@ -696,6 +701,9 @@ export class Game {
       if (down) this.keys.add(key);
       else this.keys.delete(key);
     };
+    this.ui.onTouchBoost = (down) => {
+      this.touchBoost = down;
+    };
     this.ui.onTouchPause = () => {
       if (this.mode === 'playing' || this.mode === 'dead') this.setPaused(!this.paused);
     };
@@ -799,6 +807,7 @@ export class Game {
     window.addEventListener('blur', () => {
       this.keys.clear();
       this.firing = false;
+      this.touchBoost = false;
       this.showScore = false;
       this.ui.showScore(false, [], this.myId);
     });
@@ -1119,6 +1128,9 @@ export class Game {
     this.speed = spec.speed * 0.7;
     this.throttle = 0.75;
     this.throttleTarget = 0.75;
+    this.boost = 1;
+    this.boostAmount = 0;
+    this.boostLocked = false;
     this.bank = 0;
     this.roll = 0;
     this.shake = 0;
@@ -1177,6 +1189,9 @@ export class Game {
     this.speed = 120;
     this.throttle = 0.75;
     this.throttleTarget = 0.75;
+    this.boost = 1;
+    this.boostAmount = 0;
+    this.boostLocked = false;
     this.hp = hp;
     this.bank = 0;
     this.aim = qForward(this.q);
@@ -2127,6 +2142,17 @@ export class Game {
     const control = controlFactor(this.systems);
     const stability = stabilityFactor(this.systems);
 
+    // Afterburner: a finite fuel reserve that drains under boost and recharges
+    // in cruise. It locks out when drained until it has recovered a little.
+    const boostInput =
+      this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchBoost;
+    if (this.boost <= 0.002) this.boostLocked = true;
+    else if (this.boost > 0.25) this.boostLocked = false;
+    const boosting = boostInput && !this.boostLocked && this.boost > 0.01 && engineP > 0.08;
+    this.boost = clamp(this.boost + (boosting ? -dt * 0.2 : dt * 0.085), 0, 1);
+    this.boostAmount += ((boosting ? 1 : 0) - this.boostAmount) * Math.min(1, dt * 4.5);
+
+
     const raw = this.aimDirection();
     this.aim = norm(lerpVec(this.aim, raw, 1 - Math.exp(-dt * 7)));
 
@@ -2224,7 +2250,7 @@ export class Game {
       qMul(sway, qAxis([0, 0, 1], this.roll + wobble + (this.systems.wingL - this.systems.wingR) * 0.05)),
     );
 
-    const thrust = spec.accel * engineP * (0.05 + 0.95 * this.throttle);
+    const thrust = spec.accel * engineP * (0.05 + 0.95 * this.throttle) * (1 + this.boostAmount * 1.05);
     const drag = spec.accel * 0.8 * ratio * ratio + 4.2;
     // Gravity component plus an extra penalty for steep climbs so a vertical
     // climb bleeds energy down to the stall instead of hanging on thrust.
@@ -2232,7 +2258,7 @@ export class Game {
     const gravity = -9.81 * fwd[1] * 1.9 - climb * climb * 9.81 * 3.8;
     this.speed += (thrust - drag + gravity - induced) * dt;
     if (this.systems.engine >= 3) this.throttleTarget = Math.max(0.06, this.throttleTarget - dt * 0.5);
-    this.speed = clamp(this.speed, 4, spec.speed * 1.35);
+    this.speed = clamp(this.speed, 4, spec.speed * (1.35 + this.boostAmount * 0.42));
 
     // Heavy: velocity lags the nose, so turns arc through the air.
     const targetVel = scale(fwd, this.speed);
@@ -2277,7 +2303,7 @@ export class Game {
     }
 
     this.applyOwnTransform();
-    this.animateMesh(this.ownMesh, dt, this.throttle, now, this.gForce, this.stick, this.bank, this.speed);
+    this.animateMesh(this.ownMesh, dt, this.throttle, now, this.gForce, this.stick, this.bank, this.speed, this.boostAmount);
     if (this.gForce > 3.4 && this.speed > 70 && now - this.lastVapor > 28) {
       this.lastVapor = now;
       this.emitVaporPair(this.pos, this.visualQ, this.myPlane, clamp((this.gForce - 3) / 6, 0, 1), 'me');
@@ -2547,7 +2573,7 @@ export class Game {
     }
   }
 
-  private animateMesh(mesh: PlaneMesh | null, dt: number, throttle: number, now: number, gLoad = 1, stick = 0, bank = 0, speed = 0) {
+  private animateMesh(mesh: PlaneMesh | null, dt: number, throttle: number, now: number, gLoad = 1, stick = 0, bank = 0, speed = 0, boost = 0) {
     if (!mesh) return;
     mesh.flutter(now, speed);
     const load = clamp((gLoad - 1) / 6, -0.45, 1.5);
@@ -2566,21 +2592,21 @@ export class Game {
         if (!kind) continue;
         const mat = g.material as THREE.MeshBasicMaterial;
         if (kind === 'glow') {
-          g.scale.setScalar((0.75 + th * 0.35) * flicker);
-          mat.opacity = 0.5 + th * 0.35;
+          g.scale.setScalar((0.75 + th * 0.35 + boost * 0.5) * flicker);
+          mat.opacity = 0.5 + th * 0.35 + boost * 0.1;
         } else if (kind === 'outer') {
-          g.scale.set(0.9 + th * 0.2, 0.9 + th * 0.2, (0.6 + th * 0.7 + ab * 0.8) * flicker);
-          mat.opacity = 0.08 + th * 0.12 + ab * 0.18;
+          g.scale.set(0.9 + th * 0.2 + boost * 0.3, 0.9 + th * 0.2 + boost * 0.3, (0.6 + th * 0.7 + ab * 0.8 + boost * 1.3) * flicker);
+          mat.opacity = 0.08 + th * 0.12 + ab * 0.18 + boost * 0.26;
         } else if (kind === 'inner') {
-          g.scale.set(0.85 + th * 0.25, 0.85 + th * 0.25, (0.5 + th * 0.5 + ab * 0.4) * flicker);
-          mat.opacity = 0.2 + th * 0.2 + ab * 0.16;
+          g.scale.set(0.85 + th * 0.25 + boost * 0.2, 0.85 + th * 0.25 + boost * 0.2, (0.5 + th * 0.5 + ab * 0.4 + boost * 0.9) * flicker);
+          mat.opacity = 0.2 + th * 0.2 + ab * 0.16 + boost * 0.22;
         } else if (kind === 'spike') {
-          g.scale.set(0.8 + th * 0.3, 0.8 + th * 0.3, (0.3 + th * 0.5 + ab * 1.0) * flicker);
-          mat.opacity = 0.02 + th * 0.04 + ab * 0.1;
+          g.scale.set(0.8 + th * 0.3 + boost * 0.25, 0.8 + th * 0.3 + boost * 0.25, (0.3 + th * 0.5 + ab * 1.0 + boost * 1.6) * flicker);
+          mat.opacity = 0.02 + th * 0.04 + ab * 0.1 + boost * 0.16;
         }
       }
     } else {
-      const pulse = 0.75 + th * 0.55 + Math.sin(now * 0.03) * 0.06;
+      const pulse = 0.75 + th * 0.55 + boost * 0.55 + Math.sin(now * 0.03) * 0.06;
       for (const g of mesh.glows) g.scale.setScalar(pulse);
     }
     const blink = Math.sin(now * 0.006) > 0.2;
@@ -2674,7 +2700,7 @@ export class Game {
       const speedRatio = clamp(this.speed / spec.speed, 0, 1.4);
       this.vibePhase += dt * (82 + speedRatio * 72);
       const vib =
-        (0.0022 + speedRatio * 0.0052 + clamp(this.gForce - 1, 0, 7) * 0.0011) *
+        (0.0022 + speedRatio * 0.0052 + clamp(this.gForce - 1, 0, 7) * 0.0011 + this.boostAmount * 0.0028) *
         (this.firing ? 2.2 : 1);
       cam.position.x += Math.sin(this.vibePhase) * vib;
       cam.position.y += Math.sin(this.vibePhase * 1.37 + 1.1) * vib * 0.8;
@@ -2701,7 +2727,8 @@ export class Game {
         58 +
         clamp(this.speed / spec.speed, 0, 1.35) * 13 +
         clamp((this.throttle - 0.7) / 0.3, 0, 1) * 6 +
-        clamp(this.gForce - 1, 0, 6) * 0.4;
+        clamp(this.gForce - 1, 0, 6) * 0.4 +
+        this.boostAmount * 7;
       cam.fov += (clamp(targetFov, 58, 90) - cam.fov) * (1 - Math.exp(-dt * 2.5));
       cam.updateProjectionMatrix();
     } else if (this.mode === 'dead') {
@@ -3799,6 +3826,8 @@ export class Game {
     this.ui.updateFlight({
       speed: this.speed,
       throttle: this.throttle,
+      boost: this.boost,
+      boostActive: this.boostAmount > 0.15,
       alt: this.pos[1],
       hp: hpTarget,
       maxHp: this.maxHp,
@@ -3909,7 +3938,7 @@ export class Game {
       this.updateHud(now);
       this.drawMinimap(now);
       const myKind = planeOf(this.myPlane).model.kind;
-      this.sound.updateEngine(this.throttle, this.speed, planeOf(this.myPlane).speed, this.alive, myKind);
+      this.sound.updateEngine(this.throttle, this.speed, planeOf(this.myPlane).speed, this.alive, myKind, this.boostAmount);
       if (now - this.lastPing > 2000) {
         this.lastPing = now;
         this.net.send({ t: 'ping', ts: now });

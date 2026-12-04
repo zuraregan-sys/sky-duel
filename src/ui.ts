@@ -10,6 +10,8 @@ type ScreenName = 'menu' | 'hangar' | 'playing' | 'dead';
 export interface FlightHud {
   speed: number;
   throttle: number;
+  boost: number;
+  boostActive: boolean;
   alt: number;
   hp: number;
   maxHp: number;
@@ -103,6 +105,7 @@ export class UI {
   onTouchReload: () => void = () => {};
   onTouchLook: (down: boolean) => void = () => {};
   onTouchThrottle: (dir: number, down: boolean) => void = () => {};
+  onTouchBoost: (down: boolean) => void = () => {};
   onTouchPause: () => void = () => {};
   onTouchScore: () => void = () => {};
   private touchMode = false;
@@ -244,6 +247,7 @@ export class UI {
     <div class="controls">
       <div><kbd>MOUSE</kbd><span data-i18n="controls.aim">aim &amp; fly</span></div>
       <div><kbd>W</kbd><span>/</span><kbd>S</kbd><span data-i18n="controls.throttle">throttle</span></div>
+      <div><kbd>SHIFT</kbd><span data-i18n="controls.afterburner">afterburner</span></div>
       <div><kbd>A</kbd><span>/</span><kbd>D</kbd><span data-i18n="controls.roll">roll / dodge</span></div>
       <div><kbd>LMB</kbd><span data-i18n="controls.cannons">cannons</span></div>
       <div><kbd>F</kbd><span data-i18n="controls.missile">missile</span></div>
@@ -314,6 +318,11 @@ export class UI {
         <div class="thrbar"><i data-el="hud-throttle"></i></div>
         <div class="thr-keys"><kbd>S</kbd><span data-i18n="hud.dec">DEC</span><kbd>W</kbd><span data-i18n="hud.inc">INC</span></div>
       </div>
+      <div class="boost">
+        <div class="thr-head"><span data-i18n="hud.afterburner">AFTERBURNER</span><b data-el="hud-boost-num">100%</b></div>
+        <div class="boostbar"><i data-el="hud-boost"></i></div>
+        <div class="thr-keys"><kbd>SHIFT</kbd><span data-i18n="controls.afterburner">afterburner</span></div>
+      </div>
     </div>
     <div class="alt panel"><span data-i18n="hud.alt">ALT</span><b data-el="hud-alt">0</b><em data-i18n="hud.m">M</em></div>
     <div class="alt panel"><span data-i18n="hud.gload">G LOAD</span><b data-el="hud-g">1.0</b><em data-i18n="hud.g">G</em></div>
@@ -375,6 +384,7 @@ export class UI {
       <div class="touch-throttle">
         <button class="touch-btn small" data-el="touch-thr-up" data-i18n-aria="hud.ariaUp" aria-label="Throttle up">▲</button>
         <button class="touch-btn small" data-el="touch-thr-down" data-i18n-aria="hud.ariaDown" aria-label="Throttle down">▼</button>
+        <button class="touch-btn small ab" data-el="touch-boost" data-i18n-aria="hud.afterburner" aria-label="Afterburner">AB</button>
       </div>
       <button class="touch-btn fire" data-el="touch-fire" data-i18n-aria="hud.ariaFire" aria-label="Fire">FIRE</button>
     </div>
@@ -652,6 +662,10 @@ export class UI {
     this.el['hud-alt'].textContent = fmt(f.alt);
     this.el['hud-throttle'].style.width = `${Math.round(f.throttle * 100)}%`;
     this.el['hud-throttle-num'].textContent = `${Math.round(f.throttle * 100)}%`;
+    this.el['hud-boost'].style.width = `${Math.round(f.boost * 100)}%`;
+    this.el['hud-boost-num'].textContent = `${Math.round(f.boost * 100)}%`;
+    this.el['hud-boost'].classList.toggle('active', f.boostActive);
+    this.el['hud-boost'].classList.toggle('low', f.boost < 0.22);
     const hpPct = Math.max(0, Math.min(1, f.hp / f.maxHp));
     this.el['hud-hp'].style.width = `${hpPct * 100}%`;
     this.el['hud-hp'].classList.toggle('low', hpPct < 0.3);
@@ -1314,6 +1328,11 @@ export class UI {
       () => this.onTouchThrottle(-1, true),
       () => this.onTouchThrottle(-1, false),
     );
+    hold(
+      this.el['touch-boost'],
+      () => this.onTouchBoost(true),
+      () => this.onTouchBoost(false),
+    );
     tap(this.el['touch-msl'], () => this.onTouchMissile());
     tap(this.el['touch-reload'], () => this.onTouchReload());
     tap(this.el['touch-pause'], () => this.onTouchPause());
@@ -1344,6 +1363,7 @@ export class UI {
       this.onTouchLook(false);
       this.onTouchThrottle(1, false);
       this.onTouchThrottle(-1, false);
+      this.onTouchBoost(false);
     });
   }
 

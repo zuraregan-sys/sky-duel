@@ -19,6 +19,7 @@ export const de: Dict = {
   'controls.aim': 'zielen & fliegen',
   'controls.throttle': 'Gas',
   'controls.roll': 'Rollen / Ausweichen',
+  'controls.afterburner': 'Nachbrenner',
   'controls.cannons': 'Kanone',
   'controls.missile': 'Rakete',
   'controls.reload': 'nachladen',
@@ -42,6 +43,7 @@ export const de: Dict = {
 
   'hud.kmh': 'KM/H',
   'hud.throttle': 'GAS',
+  'hud.afterburner': 'NACHBRENNER',
   'hud.dec': 'WENIGER',
   'hud.inc': 'MEHR',
   'hud.alt': 'HÖHE',

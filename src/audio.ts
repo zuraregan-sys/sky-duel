@@ -1563,7 +1563,7 @@ export class Sound {
     this.buffetGain?.gain.setTargetAtTime(active ? 0.03 : 0, t, 0.12);
   }
 
-  updateEngine(throttle: number, speed: number, maxSpeed: number, alive: boolean, kind: PlaneKind) {
+  updateEngine(throttle: number, speed: number, maxSpeed: number, alive: boolean, kind: PlaneKind, boost = 0) {
     if (!this.ctx) return;
     if (this.ready && alive) this.ensureEngine(kind);
     const t = this.ctx.currentTime;
@@ -1571,13 +1571,13 @@ export class Sound {
     const th = clamp(throttle, 0, 1);
 
     if (this.engineSrc && this.engineGain && this.engineFilter) {
-      const rate = kind === 'prop' ? 0.7 + ratio * 0.55 + th * 0.1 : 0.78 + ratio * 0.42 + th * 0.16;
+      const rate = kind === 'prop' ? 0.7 + ratio * 0.55 + th * 0.1 + boost * 0.1 : 0.78 + ratio * 0.42 + th * 0.16 + boost * 0.18;
       this.engineSrc.playbackRate.setTargetAtTime(rate, t, 0.35);
-      this.engineGain.gain.setTargetAtTime(alive ? (0.07 + th * 0.15) * (0.55 + ratio * 0.45) : 0, t, 0.18);
-      this.engineFilter.frequency.setTargetAtTime(320 + ratio * 1100 + th * 420, t, 0.25);
+      this.engineGain.gain.setTargetAtTime(alive ? (0.07 + th * 0.15) * (0.55 + ratio * 0.45) + boost * 0.05 : 0, t, 0.18);
+      this.engineFilter.frequency.setTargetAtTime(320 + ratio * 1100 + th * 420 + boost * 420, t, 0.25);
     }
     if (this.windGain && this.windFilter) {
-      this.windGain.gain.setTargetAtTime(alive ? Math.pow(ratio, 2.1) * 0.075 : 0, t, 0.3);
+      this.windGain.gain.setTargetAtTime(alive ? Math.pow(ratio, 2.1) * 0.075 + boost * 0.03 : 0, t, 0.3);
       this.windFilter.frequency.setTargetAtTime(280 + ratio * 650, t, 0.3);
     }
   }

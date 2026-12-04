@@ -19,6 +19,7 @@ export const ru: Dict = {
   'controls.aim': 'прицел и полёт',
   'controls.throttle': 'тяга',
   'controls.roll': 'крен / уклонение',
+  'controls.afterburner': 'форсаж',
   'controls.cannons': 'пушки',
   'controls.missile': 'ракета',
   'controls.reload': 'перезарядка',
@@ -42,6 +43,7 @@ export const ru: Dict = {
 
   'hud.kmh': 'КМ/Ч',
   'hud.throttle': 'ТЯГА',
+  'hud.afterburner': 'ФОРСАЖ',
   'hud.dec': 'МЕНЬШЕ',
   'hud.inc': 'БОЛЬШЕ',
   'hud.alt': 'ВЫС',

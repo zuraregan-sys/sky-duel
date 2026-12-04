@@ -19,6 +19,7 @@ export const zh: Dict = {
   'controls.aim': '瞄准与飞行',
   'controls.throttle': '油门',
   'controls.roll': '滚转 / 闪避',
+  'controls.afterburner': '加力燃烧',
   'controls.cannons': '机炮',
   'controls.missile': '导弹',
   'controls.reload': '装填',
@@ -42,6 +43,7 @@ export const zh: Dict = {
 
   'hud.kmh': 'KM/H',
   'hud.throttle': '油门',
+  'hud.afterburner': '加力燃烧',
   'hud.dec': '减',
   'hud.inc': '增',
   'hud.alt': '高度',

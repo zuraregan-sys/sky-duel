@@ -1026,6 +1026,51 @@ kbd {
   font-size: 9px;
 }
 
+/* --------------------------------------------------------------- afterburner */
+.boost {
+  margin-top: 9px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 170, 90, 0.14);
+}
+
+.boostbar {
+  height: 6px;
+  margin-top: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.boostbar i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #b85a16, #ffc45c);
+  box-shadow: 0 0 10px rgba(255, 170, 80, 0.5);
+  transition: width 0.12s linear, background 0.18s linear;
+}
+
+.boostbar i.active {
+  background: linear-gradient(90deg, #ff7a1e, #fff0a8);
+  box-shadow: 0 0 16px rgba(255, 190, 100, 0.85);
+}
+
+.boostbar i.low {
+  background: linear-gradient(90deg, #6f2c10, #c7602a);
+  box-shadow: none;
+}
+
+.touch-btn.ab {
+  color: #ffc45c;
+  border-color: rgba(255, 180, 90, 0.5);
+  background: rgba(44, 26, 6, 0.7);
+}
+
+.touch-btn.ab.active {
+  background: rgba(255, 170, 70, 0.35);
+  box-shadow: 0 0 18px rgba(255, 170, 70, 0.45);
+}
+
 .alt {
   padding: 7px 12px;
   display: flex;

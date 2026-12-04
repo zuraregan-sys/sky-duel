@@ -72,6 +72,8 @@ interface Player {
   level: number;
   respawnAt: number;
   invulnUntil: number;
+  /** True while the pilot has deliberately returned to the hangar. */
+  inHangar: boolean;
   fireCd: number;
   lastStateAt: number;
   lastHit: Map<string, number>;
@@ -290,6 +292,9 @@ export class Arena {
       case 'respawn':
         this.onRespawn(ws);
         break;
+      case 'hangar':
+        this.onHangar(ws);
+        break;
       case 'buy':
         await this.onBuy(ws, m);
         break;
@@ -349,6 +354,7 @@ export class Arena {
       level: levelFromXp(prof.xp),
       respawnAt: 0,
       invulnUntil: 0,
+      inHangar: false,
       fireCd: 0,
       lastStateAt: 0,
       lastHit: new Map(),
@@ -446,7 +452,24 @@ export class Arena {
   private onRespawn(ws: WebSocket) {
     const p = this.playerOf(ws);
     if (!p || p.alive) return;
-    this.spawn(p, Date.now());
+    const now = Date.now();
+    if (!p.inHangar && now < p.respawnAt) return;
+    this.spawn(p, now);
+  }
+
+  private onHangar(ws: WebSocket) {
+    const p = this.playerOf(ws);
+    if (!p) return;
+    p.inHangar = true;
+    p.alive = false;
+    p.hp = 0;
+    p.speed = 0;
+    p.respawnAt = 0;
+    p.dmgBy.clear();
+    p.lastHit.clear();
+    p.systems = emptySystems();
+    this.broadcast({ t: 'sys', id: p.id, sys: p.systems });
+    this.broadcastRoster();
   }
 
   private async onBuy(ws: WebSocket, m: any) {
@@ -515,6 +538,7 @@ export class Arena {
     victim.hp = 0;
     victim.deaths++;
     victim.respawnAt = now + (victim.bot ? 6500 : RESPAWN_MS);
+    victim.inHangar = false;
     const victimPos: Vec3 = [...victim.pos];
     victim.lastHit.clear();
     victim.dmgBy.delete(victim.id);
@@ -576,6 +600,7 @@ export class Arena {
     p.hp = spec.hp;
     p.alive = true;
     p.respawnAt = 0;
+    p.inHangar = false;
     p.invulnUntil = p.bot ? 0 : now + 2200;
     p.fireCd = 0;
     p.systems = emptySystems();
@@ -658,6 +683,7 @@ export class Arena {
       level: 5,
       respawnAt: 0,
       invulnUntil: 0,
+      inHangar: false,
       fireCd: 0,
       lastStateAt: 0,
       lastHit: new Map(),

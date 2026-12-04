@@ -507,10 +507,11 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     parent.add(mesh);
     return mesh;
   };
+  const damageSurfaces: THREE.Mesh[] = [];
 
   // ---------------------------------------------------------- fuselage
   const body = add(loftBody(cfg.stations), bodyMat);
-  void body;
+  damageSurfaces.push(body);
   if (cfg.cowl) {
     const cowl = add(
       new THREE.CylinderGeometry(cfg.cowl.r * 0.96, cfg.cowl.r, cfg.cowl.len, 20),
@@ -518,6 +519,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     );
     cowl.rotation.x = Math.PI / 2;
     cowl.position.z = cfg.cowl.z;
+    damageSurfaces.push(cowl);
     const lip = add(new THREE.TorusGeometry(cfg.cowl.r * 0.92, 0.055, 6, 20), accentMat);
     lip.position.z = cfg.cowl.z - cfg.cowl.len / 2;
     if (cfg.cowl.radial) {
@@ -558,6 +560,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     const scoop = add(new THREE.SphereGeometry(0.42, 12, 8), bodyMat);
     scoop.scale.set(0.72, 0.7, 2.6);
     scoop.position.set(0, -0.66, 0.55);
+    damageSurfaces.push(scoop);
     const mouth = add(new THREE.CircleGeometry(0.24, 12), darkMat);
     mouth.position.set(0, -0.63, -0.62);
     mouth.rotation.y = Math.PI;
@@ -578,6 +581,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   wingL.scale.x = -1;
   const wingR = add(wingGeo, wingMat);
   wingR.position.set(0.38, cfg.wingPos.y, cfg.wingPos.z);
+  damageSurfaces.push(wingL, wingR);
 
   const wingTopY = (x: number) =>
     cfg.wingPos.y +
@@ -604,6 +608,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     const stab = add(tailGeo, wingMat);
     stab.position.set(side * 0.18, cfg.tail.y, cfg.tail.z);
     stab.scale.x = side;
+    damageSurfaces.push(stab);
   }
 
   const finGeo = wingGeometry({ span: cfg.fin.height, root: cfg.fin.root, tip: cfg.fin.tip, sweep: cfg.fin.sweep, thickness: 0.14, style: 'straight' });
@@ -615,6 +620,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     fin.position.set(x, cfg.fin.y, cfg.fin.z);
     fin.rotation.z = cfg.fin.twin ? x * (cfg.fin.cant ?? 0.16) : 0;
     fins.push(fin);
+    damageSurfaces.push(fin);
   }
 
   // ---------------------------------------------------------- cockpit
@@ -798,10 +804,10 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   holes.name = 'holes';
   g.add(holes);
   const holeMat = new THREE.MeshBasicMaterial({ color: 0x05080b, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
-  const rimMat = new THREE.MeshBasicMaterial({ color: 0x9aa2a8, side: THREE.DoubleSide, depthWrite: false, transparent: true, opacity: 0.9, polygonOffset: true, polygonOffsetFactor: -2 });
-  const scorchMat = new THREE.MeshBasicMaterial({ color: 0x141617, side: THREE.DoubleSide, depthWrite: false, transparent: true, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -1 });
+  const rimMat = new THREE.MeshBasicMaterial({ color: 0x6d757b, side: THREE.DoubleSide, depthWrite: false, transparent: true, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -2 });
+  const scorchMat = new THREE.MeshBasicMaterial({ color: 0x141617, side: THREE.DoubleSide, depthWrite: false, transparent: true, opacity: 0.4, polygonOffset: true, polygonOffsetFactor: -1 });
 
-  const addHole = (local: Vec3, zone: HitZone, size = 0.3) => {
+  const addHole = (local: Vec3, zone: HitZone, size = 0.11) => {
     if (holes.children.length >= 120) return;
     const meta = { zone, side: local[0] < 0 ? 'L' : 'R' };
     let n: Vec3;
@@ -810,13 +816,39 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     else if (zone === 'tail') n = [0, 0.35, 1];
     else if (zone === 'pilot') n = [0, 1, 0.15];
     else n = Math.abs(local[0]) > 0.25 ? [local[0] >= 0 ? 1 : -1, 0.15, 0] : [0, 1, 0];
-    const normal = new THREE.Vector3(n[0], n[1], n[2]).normalize();
-    const p = new THREE.Vector3(local[0], local[1], local[2]).addScaledVector(normal, 0.07);
-    const radius = size * (0.75 + Math.random() * 0.55);
+    const approxNormal = new THREE.Vector3(n[0], n[1], n[2]).normalize();
+    g.updateMatrixWorld(true);
+    const groupQ = g.quaternion.clone();
+    const localPoint = new THREE.Vector3(local[0], local[1], local[2]);
+    const worldPoint = g.localToWorld(localPoint.clone());
+    const normalW = approxNormal.clone().applyQuaternion(groupQ).normalize();
+    const ray = new THREE.Raycaster(
+      worldPoint.clone().addScaledVector(normalW, 5),
+      normalW.clone().negate(),
+      0,
+      30,
+    );
+    let hits = ray.intersectObjects(damageSurfaces, false);
+    if (!hits.length) {
+      const center = g.localToWorld(new THREE.Vector3(0, 0, 0));
+      const dir = center.clone().sub(worldPoint).normalize();
+      ray.set(worldPoint.clone().addScaledVector(dir, -7), dir);
+      hits = ray.intersectObjects(damageSurfaces, false);
+    }
+    if (!hits.length) return;
+    const hit = hits[0];
+    const surfaceLocal = g.worldToLocal(hit.point.clone());
+    let faceNormalW = hit.face
+      ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize()
+      : normalW.clone();
+    if (faceNormalW.dot(normalW) < 0) faceNormalW.negate();
+    const normal = faceNormalW.clone().applyQuaternion(groupQ.clone().invert()).normalize();
+    const p = surfaceLocal.clone().addScaledVector(normal, 0.018);
+    const radius = size * (0.7 + Math.random() * 0.45);
     const orient = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
     const spin = Math.random() * Math.PI * 2;
 
-    const scorch = new THREE.Mesh(new THREE.CircleGeometry(radius * 1.7, 8), scorchMat);
+    const scorch = new THREE.Mesh(new THREE.CircleGeometry(radius * 1.55, 8), scorchMat);
     scorch.position.copy(p).addScaledVector(normal, 0.001);
     scorch.quaternion.copy(orient);
     scorch.rotateZ(spin);
@@ -834,7 +866,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     hole.userData = meta;
     holes.add(hole);
 
-    const rim = new THREE.Mesh(new THREE.RingGeometry(radius * 0.95, radius * 1.35, 7), rimMat);
+    const rim = new THREE.Mesh(new THREE.RingGeometry(radius * 0.95, radius * 1.18, 7), rimMat);
     rim.position.copy(p).addScaledVector(normal, 0.004);
     rim.quaternion.copy(orient);
     rim.rotateZ(spin);

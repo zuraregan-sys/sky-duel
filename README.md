@@ -53,7 +53,7 @@ All silhouettes are procedural, with the cues of their real counterparts: smooth
 | --- | --- | --- | --- |
 | 1 | P-51 Mustang | free | bare-metal prop fighter |
 | 2 | Spitfire Mk IX | $600 | elliptical-wing turner |
-| 4 | A6M Zero | $1,600 | ultra-agile, fragile |
+| 4 | A6M Zero | $1,600 | featherweight turn fighter |
 | 6 | F4U Corsair | $3,500 | gull-wing heavy fighter |
 | 9 | F-86 Sabre | $7,000 | first-generation jet |
 | 12 | MiG-15 | $12,000 | swept-wing jet |
@@ -69,6 +69,14 @@ Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owne
 - Kill feed, scoreboard (`TAB`), assists, hit markers, tactical minimap, damage vignette and respawn flow.
 - **Recorded audio with a synthesised fallback:** CC0 recordings of a propeller loop, an F-22 turbine idle, a cannon shot, an explosion and a metal impact are bundled under `public/audio` (see [CREDITS.md](CREDITS.md)). The engine is pitched by RPM in real time; distant gunfire and explosions are delayed by the speed of sound, panned by direction and lose their highs over distance. Synthetic layers remain as a fallback if the files cannot load, and wind, buffet, stall horn, damage alarm and level-up complete the mix.
 
+## Hangar and progression
+
+The hangar shows a live 3D inspection stage: each card carries a rendered thumbnail of the actual airframe, hovering swaps the spinning model on the turntable, and **LAUNCH** redeploys without leaving the screen. Aircraft are ordered worst to best by level, price and overall stats (speed, agility, firepower and hull), with modest per-tier gains so a newer plane is an advantage rather than an auto-win.
+
+## World and effects
+
+Sky, volumetric-style billboard clouds, islands and the animated sea are procedural and run in a single pass each. Water uses domain-warped multi-octave noise (no visible tiling), fresnel sky reflection and sun glitter; clouds are instanced soft billboards with distance haze. The sun casts tightened PCF shadows on the aircraft, and low flying adds a contact shadow on the sea, plus explosion flash lighting, pressure rings and layered smoke/fire.
+
 ## Controls
 
 | Input | Action |
@@ -79,7 +87,8 @@ Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owne
 | Left mouse / `Space` | Cannons |
 | `R` | Reload |
 | `TAB` | Scoreboard |
-| `H` | Hangar (menu or while down) |
+| `H` | Hangar any time / launch from hangar |
+| `C` | Look back |
 | `M` | Mute |
 | `Esc` | Close overlays |
 

@@ -179,15 +179,20 @@ export class Game {
   private lastAlarmAt = 0;
 
   // mode
-  private mode: 'menu' | 'playing' | 'dead' = 'menu';
+  private mode: 'menu' | 'playing' | 'dead' | 'hangar' = 'menu';
   private respawnAtMs = 0;
   private lastRespawnReq = 0;
+  private pendingLaunch = false;
+  private launchRetryAt = 0;
   private deathPos: Vec3 = [0, 0, 0];
 
   // input
   private keys = new Set<string>();
   private firing = false;
   private mouse = new THREE.Vector2(0, 0);
+  private mousePrev = new THREE.Vector2(0, 0);
+  private mouseLean = 0;
+  private idleSeed = Math.random() * Math.PI * 2;
   private mouseScreen = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
   private aim: Vec3 = [0, 0, -1];
   private showScore = false;
@@ -204,6 +209,24 @@ export class Game {
   private tracerEnemy = new THREE.MeshBasicMaterial({ color: 0xffb35e, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.95 });
   private fireTex = radialTexture('rgba(255,255,235,1)', 'rgba(255,168,60,0.85)', 'rgba(255,60,0,0)');
   private smokeTex = radialTexture('rgba(120,120,120,0.55)', 'rgba(80,80,80,0.35)', 'rgba(40,40,40,0)');
+  private ringTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const ctx = c.getContext('2d')!;
+    const g = ctx.createRadialGradient(64, 64, 24, 64, 64, 62);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.55, 'rgba(255,240,210,0)');
+    g.addColorStop(0.78, 'rgba(255,225,175,0.7)');
+    g.addColorStop(0.92, 'rgba(255,190,120,0.25)');
+    g.addColorStop(1, 'rgba(255,170,90,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  })();
+  private blastLight: THREE.PointLight;
+  private ownShadow: THREE.Mesh;
 
   // camera smoothing
   private camPos = new THREE.Vector3(0, 530, 40);
@@ -237,6 +260,24 @@ export class Game {
     }
     this.ui.focusName();
     this.ui.setMuted(false);
+
+    // One reusable blast light: adding/removing lights at runtime would force
+    // shader recompiles, so it lives in the scene at zero intensity.
+    this.blastLight = new THREE.PointLight(0xffb066, 0, 950, 2);
+    this.blastLight.position.set(0, -500, 0);
+    this.world.scene.add(this.blastLight);
+
+    // A soft contact shadow on the sea. The water shader does not receive the
+    // shadow map, so this fake blob supplies the missing depth cue.
+    const shadowTex = radialTexture('rgba(0,0,0,0.55)', 'rgba(0,0,0,0.24)', 'rgba(0,0,0,0)');
+    this.ownShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.4 }),
+    );
+    this.ownShadow.rotation.x = -Math.PI / 2;
+    this.ownShadow.renderOrder = 1;
+    this.ownShadow.visible = false;
+    this.world.scene.add(this.ownShadow);
 
     this.setupUI();
     this.setupInput();
@@ -295,6 +336,8 @@ export class Game {
       this.net.send({ t: 'select', plane });
     };
     this.ui.onRedeploy = () => this.requestRespawn(true);
+    this.ui.onLaunch = () => this.launchFromHangar();
+    this.ui.onCloseHangar = () => this.closeHangar();
     this.ui.onToggleMute = () => {
       const next = !this.sound.muted;
       this.sound.setMuted(next);
@@ -341,14 +384,22 @@ export class Game {
         return;
       }
       if (e.code === 'KeyH') {
-        if (this.ui.state === 'dead' || this.mode === 'dead' || this.mode === 'menu') {
-          if (this.ui.state === 'hangar') this.ui.closeHangar();
-          else this.ui.showHangar(this.profile);
+        if (this.ui.state === 'hangar') {
+          if (this.mode === 'menu') this.ui.closeHangar();
+          else this.launchFromHangar();
+        } else if (this.mode === 'menu') {
+          this.ui.showHangar(this.profile);
+        } else if (this.mode === 'playing' || this.mode === 'dead') {
+          this.enterHangar();
         }
         return;
       }
       if (e.code === 'Escape') {
-        if (this.ui.state === 'hangar') this.ui.closeHangar();
+        if (this.ui.state === 'hangar') {
+          if (this.mode === 'menu') this.ui.closeHangar();
+          else this.launchFromHangar();
+          return;
+        }
         this.showScore = false;
         this.ui.showScore(false, [], this.myId);
         return;
@@ -435,6 +486,7 @@ export class Game {
         break;
       }
       case 'spawn':
+        this.pendingLaunch = false;
         this.spawn({ p: m.p, q: m.q, plane: m.plane });
         this.ui.hideConnecting();
         this.ui.hideDeath();
@@ -459,7 +511,7 @@ export class Game {
           this.ui.damageFlash();
           this.sound.hurt();
           this.shake = Math.min(1.4, this.shake + (m.zone === 'engine' ? 0.55 : 0.35));
-          const local = qRotate(qConj(this.q), sub(m.p, this.pos));
+          const local = qRotate(qConj(this.visualQ), sub(m.p, this.pos));
           this.ownMesh?.addHole(local, m.zone ?? 'fuselage');
         } else {
           const r = this.remotes.get(m.id);
@@ -679,6 +731,51 @@ export class Game {
     this.net.send({ t: 'respawn' });
   }
 
+  private enterHangar() {
+    if (this.mode === 'hangar') return;
+    if (this.mode === 'menu') {
+      this.ui.showHangar(this.profile);
+      return;
+    }
+    this.mode = 'hangar';
+    this.pendingLaunch = false;
+    this.alive = false;
+    this.firing = false;
+    this.ammo = MAX_AMMO;
+    this.reloading = false;
+    this.sound.setStall(false);
+    this.ui.setStall(0);
+    this.ui.setCrosshairMsg(null);
+    this.ui.setCrosshair(0, 0, false);
+    if (this.ownMesh) this.ownMesh.group.visible = false;
+    this.reticle.clear();
+    this.net.send({ t: 'hangar' });
+    this.ui.showHangar(this.profile);
+  }
+
+  private launchFromHangar() {
+    if (this.mode === 'menu') {
+      this.ui.closeHangar();
+      this.play();
+      return;
+    }
+    if (!this.net.connected) {
+      this.ui.toast('NOT CONNECTED', 'The arena link is down; reconnecting…', 'bad');
+      return;
+    }
+    this.pendingLaunch = true;
+    this.launchRetryAt = performance.now() + 750;
+    this.net.send({ t: 'respawn' });
+  }
+
+  private closeHangar() {
+    if (this.mode === 'hangar') {
+      this.launchFromHangar();
+      return;
+    }
+    this.ui.closeHangar();
+  }
+
   // ------------------------------------------------------------------ server events
 
   private applyRoster(roster: RosterEntry[]) {
@@ -843,6 +940,9 @@ export class Game {
   // ------------------------------------------------------------------ simulation
 
   private aimDirection(): Vec3 {
+    // Looking back is a free-look glance: keep the current heading instead of
+    // steering relative to the reversed camera.
+    if (this.keys.has('KeyC')) return qForward(this.q);
     const cam = this.world.camera;
     this.raycaster.setFromCamera(this.mouse, cam);
     const point = this.raycaster.ray.at(520, new THREE.Vector3());
@@ -874,6 +974,14 @@ export class Game {
 
     const raw = this.aimDirection();
     this.aim = norm(lerpVec(this.aim, raw, 1 - Math.exp(-dt * 7)));
+
+    // Mouse motion feeds a short-lived lean: the airframe banks into a flick
+    // and settles back, instead of staying rigid while the cursor travels.
+    const mdx = this.mouse.x - this.mousePrev.x;
+    const mdy = this.mouse.y - this.mousePrev.y;
+    this.mousePrev.copy(this.mouse);
+    const leanTarget = clamp(mdx * 7 + mdy * 1.8, -1, 1);
+    this.mouseLean += (leanTarget - this.mouseLean) * Math.min(1, dt * 5.5);
 
     let desired = this.aim;
     const forward = qForward(this.q);
@@ -915,8 +1023,14 @@ export class Game {
     const induced = 4.0 * Math.pow(omegaUsed / Math.max(0.35, spec.turn), 2);
 
     const turnVec = cross(prevForward, fwd);
-    const bankTarget = clamp(turnVec[1] * 34 * stability, -1.25, 1.25);
-    this.bank += (bankTarget - this.bank) * Math.min(1, dt * 3.4);
+    const idleBank =
+      Math.sin(now * 0.00047 + this.idleSeed) * 0.1 * (1 - this.stick * 0.65) * stability;
+    const bankTarget = clamp(
+      turnVec[1] * 40 * stability + this.mouseLean * 0.5 + idleBank,
+      -1.4,
+      1.4,
+    );
+    this.bank += (bankTarget - this.bank) * Math.min(1, dt * 4.2);
 
     // A/D rolls the airframe. The roll also produces a small sideways slip,
     // which is what makes it useful for dodging incoming fire.
@@ -935,9 +1049,15 @@ export class Game {
 
     // Smooth instability wobble from wing damage (no per-frame jitter).
     const wobble = (1 - stability) * Math.sin(now * 0.0035 + this.systems.wingL * 1.7 + this.systems.wingR) * 0.18;
+    // A slow, tiny heading/attitude wander keeps the aircraft alive on the
+    // stick-neutral cruise; it disappears as the pilot loads the airframe.
+    const idleAmt = 1 - this.stick * 0.75;
+    const swayYaw = Math.sin(now * 0.00061 + this.idleSeed * 2.1) * 0.012 * idleAmt + this.mouseLean * 0.025;
+    const swayPitch = Math.sin(now * 0.00083 + this.idleSeed * 3.7) * 0.008 * idleAmt;
+    const sway = qMul(qAxis([0, 1, 0], swayYaw), qAxis([1, 0, 0], swayPitch));
     this.visualQ = qMul(
       this.q,
-      qAxis([0, 0, 1], this.roll + wobble + (this.systems.wingL - this.systems.wingR) * 0.05),
+      qMul(sway, qAxis([0, 0, 1], this.roll + wobble + (this.systems.wingL - this.systems.wingR) * 0.05)),
     );
 
     const thrust = spec.accel * engineP * (0.05 + 0.95 * this.throttle);
@@ -1149,6 +1269,18 @@ export class Game {
     this.ownMesh.group.quaternion.set(this.visualQ[0], this.visualQ[1], this.visualQ[2], this.visualQ[3]);
   }
 
+  private updateOwnShadow() {
+    const alt = Math.max(0, this.pos[1]);
+    const show = this.alive && alt < 620 && this.mode === 'playing';
+    this.ownShadow.visible = show;
+    if (!show) return;
+    const fade = clamp(1 - alt / 620, 0, 1);
+    this.ownShadow.position.set(this.pos[0], 0.6, this.pos[2]);
+    const size = 18 + alt * 0.075;
+    this.ownShadow.scale.set(size, size, 1);
+    (this.ownShadow.material as THREE.MeshBasicMaterial).opacity = 0.34 * fade;
+  }
+
   private updateCamera(dt: number) {
     const cam = this.world.camera;
     if (this.mode === 'playing') {
@@ -1159,10 +1291,12 @@ export class Game {
       const velDir = speedLen > 1 ? norm(this.vel) : fwd;
       // Blend nose and flight path: the camera lags the nose so pitch and yaw
       // are visible instead of the aircraft looking glued level to the screen.
-      const blend = norm(lerpVec(fwd, velDir, 0.7));
+      const lookBack = this.keys.has('KeyC');
+      const blend = norm(lerpVec(fwd, velDir, lookBack ? 0.2 : 0.7));
       const camQ = qLookDir(blend, 0);
       const dist = 14.5 + clamp(this.speed / spec.speed, 0, 1.3) * 1.8;
-      const offset = qRotate(camQ, [2.6, 4.0, dist]);
+      // Looking back puts the camera in front of the aircraft, looking past it.
+      const offset = qRotate(camQ, lookBack ? [0, 4.0, -13.5] : [2.6, 4.0, dist]);
       // Feed the aircraft's velocity into the target so the camera keeps a
       // constant distance instead of trailing kilometres behind at speed.
       const follow = 6;
@@ -1175,18 +1309,19 @@ export class Game {
       cam.position.copy(this.camPos);
 
       // Mostly world-up: the horizon stays readable while the aircraft rolls.
-      const upTarget = norm(lerpVec([0, 1, 0], up, 0.3));
+      const upTarget = lookBack ? [0, 1, 0] : norm(lerpVec([0, 1, 0], up, 0.48));
       this.camUp
         .lerp(new THREE.Vector3(upTarget[0], upTarget[1], upTarget[2]), 1 - Math.exp(-dt * 4.6))
         .normalize();
       cam.up.copy(this.camUp);
       // Look mostly along the flight path, not the nose: during a pitch or yaw
       // input the nose visibly leads the camera instead of staying glued level.
-      const lookDir = norm(lerpVec(velDir, fwd, 0.3));
+      const lookDir: Vec3 = lookBack ? [-fwd[0], -fwd[1], -fwd[2]] : norm(lerpVec(velDir, fwd, 0.3));
+      const lookDistance = lookBack ? 55 : 65;
       const lookTarget = new THREE.Vector3(
-        this.pos[0] + lookDir[0] * 65 + up[0] * 2.2,
-        this.pos[1] + lookDir[1] * 65 + up[1] * 2.2,
-        this.pos[2] + lookDir[2] * 65 + up[2] * 2.2,
+        this.pos[0] + lookDir[0] * lookDistance - up[0] * (lookBack ? 1.5 : -2.2),
+        this.pos[1] + lookDir[1] * lookDistance - up[1] * (lookBack ? 1.5 : -2.2),
+        this.pos[2] + lookDir[2] * lookDistance - up[2] * (lookBack ? 1.5 : -2.2),
       );
       this.camLook.lerp(lookTarget, 1 - Math.exp(-dt * 10));
       cam.lookAt(this.camLook);
@@ -1265,17 +1400,21 @@ export class Game {
 
   private explode(pos: Vec3, power: number) {
     const p = new THREE.Vector3(pos[0], pos[1], pos[2]);
-    for (let i = 0; i < 16; i++) {
+    this.blastLight.position.copy(p);
+    this.blastLight.intensity = 7 + power * 6;
+    for (let i = 0; i < 22; i++) {
       const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.35, Math.random() - 0.5).normalize();
-      const vel = dir.multiplyScalar((10 + Math.random() * 42) * power);
-      const life = 0.55 + Math.random() * 0.9;
-      this.addParticle(p.clone(), vel, life, 4 + Math.random() * 4, 18 + Math.random() * 20, this.fireTex, true);
+      const vel = dir.multiplyScalar((10 + Math.random() * 48) * power);
+      const life = 0.55 + Math.random() * 0.95;
+      this.addParticle(p.clone(), vel, life, 4 + Math.random() * 5, 20 + Math.random() * 24, this.fireTex, true);
     }
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 9; i++) {
       const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.5, Math.random() - 0.5).normalize();
-      const vel = dir.multiplyScalar(4 + Math.random() * 14);
-      this.addParticle(p.clone(), vel, 1.3 + Math.random() * 1.2, 5 + Math.random() * 4, 26 + Math.random() * 22, this.smokeTex, false);
+      const vel = dir.multiplyScalar(4 + Math.random() * 16);
+      this.addParticle(p.clone(), vel, 1.3 + Math.random() * 1.3, 6 + Math.random() * 5, 28 + Math.random() * 24, this.smokeTex, false);
     }
+    // Expanding pressure ring, oriented to the camera by the sprite system.
+    this.addParticle(p.clone(), new THREE.Vector3(0, 0, 0), 0.42, 6, 68 * Math.max(0.7, power), this.ringTex, true, 0xffd8a8);
   }
 
   private hitSpark(pos: THREE.Vector3) {
@@ -1435,6 +1574,7 @@ export class Game {
   }
 
   private updateParticles(dt: number) {
+    this.blastLight.intensity *= Math.exp(-dt * 13);
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
@@ -1502,7 +1642,7 @@ export class Game {
       this.updateMenu(dt);
     } else {
       if (this.mode === 'playing') this.updateFlight(dt, now);
-      if (this.mode === 'dead') {
+      if (this.mode === 'dead' && this.ui.state !== 'hangar') {
         this.updateRespawnCountdown(now);
       }
       this.updateRemotes(dt);
@@ -1512,9 +1652,16 @@ export class Game {
 
     this.updateBullets(dt);
     this.updateParticles(dt);
+    this.updateOwnShadow();
+    if (this.ui.state === 'hangar') this.ui.updateHangar(dt);
 
     if (this.mode === 'playing' || this.mode === 'dead') {
-      this.ui.setCrosshair(this.mouseScreen.x, this.mouseScreen.y, this.mode === 'playing' && this.ui.state === 'playing' && !this.showScore);
+      const lookingBack = this.keys.has('KeyC');
+      this.ui.setCrosshair(
+        this.mouseScreen.x,
+        this.mouseScreen.y,
+        this.mode === 'playing' && this.ui.state === 'playing' && !this.showScore && !lookingBack,
+      );
       this.updateHud(now);
       this.drawMinimap(now);
       const myKind = planeOf(this.myPlane).model.kind;
@@ -1523,15 +1670,30 @@ export class Game {
         this.lastPing = now;
         this.net.send({ t: 'ping', ts: now });
       }
+    } else if (this.mode === 'hangar') {
+      const myKind = planeOf(this.myPlane).model.kind;
+      this.sound.updateEngine(0, 0, planeOf(this.myPlane).speed, false, myKind);
     }
 
-    if (this.mode === 'playing' && this.ui.state === 'playing' && !this.showScore) {
+    if (this.pendingLaunch && now >= this.launchRetryAt) {
+      this.launchRetryAt = now + 750;
+      this.net.send({ t: 'respawn' });
+    }
+
+    if (
+      this.mode === 'playing' &&
+      this.ui.state === 'playing' &&
+      !this.showScore &&
+      !this.keys.has('KeyC')
+    ) {
       this.updateReticle(now);
     } else {
       this.reticle.clear();
     }
 
-    this.world.render();
+    if (this.ui.state !== 'hangar') {
+      this.world.render();
+    }
     requestAnimationFrame((t) => this.loop(t));
   }
 

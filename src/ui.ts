@@ -1,6 +1,7 @@
 import { PLANES, PLANE_BY_ID, type PlaneSpec } from '../shared/planes';
 import { levelInfo, MAX_LEVEL } from '../shared/progression';
 import type { Profile, RosterEntry } from '../shared/protocol';
+import { HangarPreview } from './scene/hangar';
 
 type ScreenName = 'menu' | 'hangar' | 'playing' | 'dead';
 
@@ -39,10 +40,10 @@ function planeIcon(color: string, accent: string, prop: boolean) {
 
 function statBars(spec: PlaneSpec) {
   const bars: Array<[string, number, string]> = [
-    ['SPD', (spec.speed - 140) / 95, `${spec.speed} m/s`],
-    ['AGI', (spec.turn - 1.4) / 0.4, spec.turn.toFixed(2)],
-    ['GUN', (spec.dmg * spec.fireRate) / 155, `${spec.dmg} dmg`],
-    ['HULL', spec.hp / 160, `${spec.hp} hp`],
+    ['SPD', (spec.speed - 140) / 65, `${spec.speed} m/s`],
+    ['AGI', (spec.turn - 1.4) / 0.3, spec.turn.toFixed(2)],
+    ['GUN', (spec.dmg * spec.fireRate) / 110, `${spec.dmg} dmg`],
+    ['HULL', (spec.hp - 80) / 65, `${spec.hp} hp`],
   ];
   return bars
     .map(
@@ -61,8 +62,11 @@ export class UI {
   reticleCanvas: HTMLCanvasElement;
   private roster: RosterEntry[] = [];
   private hangarReturn: ScreenName = 'menu';
+  private preview: HangarPreview;
 
   onPlay: () => void = () => {};
+  onLaunch: () => void = () => {};
+  onCloseHangar: () => void = () => {};
   onBuy: (plane: string) => void = () => {};
   onSelect: (plane: string) => void = () => {};
   onRedeploy: () => void = () => {};
@@ -78,20 +82,31 @@ export class UI {
     this.minimap = this.el['minimap'] as HTMLCanvasElement;
     this.mmCtx = this.minimap.getContext('2d')!;
     this.reticleCanvas = this.el['reticle'] as HTMLCanvasElement;
+    this.preview = new HangarPreview(this.el['hangar-canvas'] as HTMLCanvasElement);
 
     this.el['play-btn'].addEventListener('click', () => this.onPlay());
     this.el['hangar-btn'].addEventListener('click', () => this.showHangar(this.profile));
-    this.el['hangar-close'].addEventListener('click', () => this.closeHangar());
+    this.el['hangar-close'].addEventListener('click', () => this.onCloseHangar());
+    this.el['hangar-launch'].addEventListener('click', () => this.onLaunch());
     this.el['redeploy'].addEventListener('click', () => this.onRedeploy());
     this.el['death-hangar'].addEventListener('click', () => this.showHangar(this.profile));
     this.el['mute-btn'].addEventListener('click', () => this.onToggleMute());
     this.el['plane-grid'].addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
+      const card = target.closest<HTMLElement>('[data-plane-id]');
+      if (card) this.inspectPlane(card.dataset.planeId!, false);
       const btn = target.closest<HTMLElement>('[data-action]');
       if (!btn || btn.dataset.disabled === '1') return;
       const plane = btn.dataset.plane!;
       if (btn.dataset.action === 'buy') this.onBuy(plane);
       else if (btn.dataset.action === 'select') this.onSelect(plane);
+    });
+    this.el['plane-grid'].addEventListener('pointerover', (e) => {
+      const card = (e.target as HTMLElement).closest<HTMLElement>('[data-plane-id]');
+      if (card) this.inspectPlane(card.dataset.planeId!, true);
+    });
+    this.el['plane-grid'].addEventListener('pointerleave', () => {
+      if (this.profile) this.inspectPlane(this.profile.plane, false);
     });
     this.el['name-input'].addEventListener('keydown', (e) => {
       if ((e as KeyboardEvent).key === 'Enter') this.onPlay();
@@ -129,7 +144,8 @@ export class UI {
       <div><kbd>LMB</kbd><span>cannons</span></div>
       <div><kbd>R</kbd><span>reload</span></div>
       <div><kbd>TAB</kbd><span>scoreboard</span></div>
-      <div><kbd>H</kbd><span>hangar when down</span></div>
+      <div><kbd>H</kbd><span>hangar any time</span></div>
+      <div><kbd>C</kbd><span>look back</span></div>
     </div>
     <div class="foot">EVERY KILL EARNS <b>+300 XP</b> &amp; <b>+$220</b> · 8 AIRCRAFT · 30 LEVELS</div>
   </div>
@@ -144,10 +160,23 @@ export class UI {
     <div class="hangar-wallet">
       <div><span>LEVEL</span><b data-el="h-level">1</b></div>
       <div><span>CREDITS</span><b data-el="h-money">$0</b></div>
+      <button class="btn primary small" data-el="hangar-launch" id="hangar-launch">LAUNCH</button>
       <button class="btn ghost small" data-el="hangar-close" id="hangar-close">CLOSE</button>
     </div>
   </div>
-  <div class="plane-grid" data-el="plane-grid" id="plane-grid"></div>
+  <div class="hangar-body">
+    <div class="hangar-stage" data-el="hangar-stage">
+      <canvas data-el="hangar-canvas" id="hangar-canvas"></canvas>
+      <div class="stage-labels">
+        <span class="stage-kicker">AIRCRAFT INSPECTION</span>
+        <b data-el="stage-name">P-51 MUSTANG</b>
+        <em data-el="stage-era">1944 · USA</em>
+        <p data-el="stage-tag">Bare-metal legend.</p>
+      </div>
+      <div class="stage-hint">HOVER AN AIRCRAFT TO INSPECT · CLICK TO SPIN FASTER</div>
+    </div>
+    <div class="plane-grid" data-el="plane-grid" id="plane-grid"></div>
+  </div>
 </div>
 
 <div class="screen hud hidden" id="hud">
@@ -313,6 +342,9 @@ export class UI {
     if (profile) this.profile = profile;
     if (this.screen !== 'hangar') this.hangarReturn = this.screen;
     this.screen = 'hangar';
+    this.el['toasts'].textContent = '';
+    this.el['alerts'].textContent = '';
+    this.preview.setPlane(profile?.plane || 'mustang', false);
     this.renderHangar();
     this.applyScreen();
     window.dispatchEvent(new CustomEvent('skyduel:hangar', { detail: true }));
@@ -332,6 +364,7 @@ export class UI {
     const info = levelInfo(p.xp);
     this.el['h-level'].textContent = String(info.level);
     this.el['h-money'].textContent = `$${fmt(p.money)}`;
+    const shots = this.preview.thumbnails();
     const grid = this.el['plane-grid'];
     grid.innerHTML = PLANES.map((spec) => {
       const owned = p.owned.includes(spec.id);
@@ -363,12 +396,13 @@ export class UI {
         selected ? 'selected' : '',
         levelOk ? 'level-ok' : '',
       ].join(' ');
-      return `<article class="${cls}" style="--accent:${spec.accent};--body:${spec.body}">
+      const shot = shots.get(spec.id);
+      return `<article class="${cls}" data-plane-id="${spec.id}" style="--accent:${spec.accent};--body:${spec.body}">
         <div class="card-top">
           <span class="tier">TIER ${spec.tier}</span>
           <span class="req ${levelOk ? 'ok' : 'no'}">LVL ${spec.level}</span>
         </div>
-        <div class="card-visual">${planeIcon(spec.body, spec.accent, spec.model.kind === 'prop')}</div>
+        <div class="card-visual">${shot ? `<img class="plane-shot" src="${shot}" alt="${spec.name}" />` : planeIcon(spec.body, spec.accent, spec.model.kind === 'prop')}</div>
         <div class="card-era">${spec.era} <em>${spec.model.kind.toUpperCase()}</em></div>
         <h3>${spec.name}</h3>
         <p class="card-tag">${spec.tagline}</p>
@@ -379,6 +413,19 @@ export class UI {
         </div>
       </article>`;
     }).join('');
+    this.inspectPlane(this.preview.current || p.plane, false);
+  }
+
+  private inspectPlane(id: string, hover: boolean) {
+    const spec = this.preview.setPlane(id, hover);
+    if (!spec) return;
+    this.el['stage-name'].textContent = spec.name;
+    this.el['stage-era'].textContent = `${spec.era} · TIER ${spec.tier}`;
+    this.el['stage-tag'].textContent = spec.tagline;
+  }
+
+  updateHangar(dt: number) {
+    if (this.screen === 'hangar') this.preview.update(dt);
   }
 
   updateFlight(f: FlightHud) {

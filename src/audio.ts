@@ -39,6 +39,7 @@ export class Sound {
     hurt: null as AudioBuffer | null,
   };
   private ready = false;
+  private gunBody: AudioBuffer | null = null;
 
   private kind: PlaneKind | null = null;
   private engineSrc: AudioBufferSourceNode | null = null;
@@ -147,7 +148,11 @@ export class Sound {
     const jetStart = Math.min(3, Math.max(0, jet.duration - 6));
     const jetLen = Math.min(6, jet.duration - jetStart);
     this.buffers.jetLoop = this.loopify(this.normalize(this.slice(jet, jetStart, jetLen), 0.72));
-    this.buffers.guns = [this.normalize(this.slice(gun, 0, Math.min(0.45, gun.duration)), 0.95)];
+    // Keep one synthetic report as a low-frequency pressure layer: it gives the
+    // recorded burst weight without the plastic "pop" of the old sample.
+    this.gunBody = this.buffers.guns[0] ?? null;
+    const shots = this.splitGunShots(gun);
+    this.buffers.guns = shots.length ? shots : [this.normalize(this.slice(gun, 0, Math.min(0.45, gun.duration)), 0.9)];
     this.buffers.explosions = [this.normalize(explosion, 0.95)];
     const ping = this.normalize(impact, 0.85);
     for (const zone of ['wing', 'engine', 'pilot', 'tail', 'fuselage'] as const) {
@@ -168,6 +173,62 @@ export class Sound {
       out.getChannelData(ch).set(buf.getChannelData(ch).subarray(offset, offset + len));
     }
     return out;
+  }
+
+  /** Apply very short fades so a sliced shot cannot click at the seams. */
+  private fadeShot(buf: AudioBuffer): AudioBuffer {
+    const ctx = this.ctx!;
+    const out = ctx.createBuffer(buf.numberOfChannels, buf.length, buf.sampleRate);
+    const fadeIn = Math.min(buf.length, Math.floor(buf.sampleRate * 0.0025));
+    const fadeOut = Math.min(buf.length, Math.floor(buf.sampleRate * 0.07));
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const src = buf.getChannelData(ch);
+      const dst = out.getChannelData(ch);
+      dst.set(src);
+      for (let i = 0; i < fadeIn; i++) dst[i] *= i / fadeIn;
+      for (let i = 0; i < fadeOut; i++) dst[dst.length - 1 - i] *= i / fadeOut;
+    }
+    return out;
+  }
+
+  /**
+   * A recorded burst contains several reports. Split out the first few so the
+   * cannon gets per-shot variation without changing pitch (pitch shifting is
+   * what makes gun samples sound like toys).
+   */
+  private splitGunShots(buf: AudioBuffer, max = 5): AudioBuffer[] {
+    const data = buf.getChannelData(0);
+    const sr = buf.sampleRate;
+    const win = Math.max(1, Math.round(sr * 0.004));
+    const env: number[] = [];
+    for (let i = 0; i + win <= data.length; i += win) {
+      let peak = 0;
+      for (let j = 0; j < win; j++) peak = Math.max(peak, Math.abs(data[i + j]));
+      env.push(peak);
+    }
+    let maxPeak = 0;
+    for (const v of env) maxPeak = Math.max(maxPeak, v);
+    if (maxPeak < 0.001) return [];
+    const threshold = maxPeak * 0.3;
+    const starts: number[] = [];
+    let last = -999;
+    const gap = Math.round(0.075 / 0.004);
+    for (let i = 1; i < env.length; i++) {
+      if (env[i] >= threshold && env[i] >= env[i - 1] && i - last >= gap) {
+        starts.push((i * win) / sr);
+        last = i;
+        if (starts.length >= max) break;
+      }
+    }
+    if (!starts.length) starts.push(0);
+    const shots: AudioBuffer[] = [];
+    for (const t of starts) {
+      const start = Math.max(0, t - 0.012);
+      const dur = Math.min(0.5, buf.duration - start);
+      if (dur < 0.06) continue;
+      shots.push(this.normalize(this.fadeShot(this.slice(buf, start, dur)), 0.92));
+    }
+    return shots;
   }
 
   setMuted(m: boolean) {
@@ -822,18 +883,23 @@ export class Sound {
   gun(own = true, pan = 0, dist = 0) {
     if (!this.ready) return;
     const buf = pick(this.buffers.guns);
-    const vol = own ? 0.62 : clamp(0.55 / (1 + dist / 240), 0.02, 0.42);
+    const vol = own ? 0.56 : clamp(0.55 / (1 + dist / 240), 0.02, 0.42);
     this.playBuffer(buf, {
       gain: vol,
-      rate: 0.93 + Math.random() * 0.15,
+      rate: 0.975 + Math.random() * 0.05,
       pan,
       delay: own ? 0 : Math.min(0.6, dist / 343),
-      lowpass: own ? 18000 : clamp(9000 / (1 + dist / 450), 700, 9000),
-      reverb: own ? 0.06 : 0.14,
+      lowpass: own ? 15000 : clamp(9000 / (1 + dist / 450), 700, 9000),
+      reverb: own ? 0.05 : 0.14,
     });
-    if (own) {
-      const thump = this.buffers.hits.fuselage;
-      this.playBuffer(thump, { gain: 0.16, rate: 0.7, lowpass: 700, reverb: 0.04 });
+    if (own && this.gunBody) {
+      this.playBuffer(this.gunBody, {
+        gain: 0.1,
+        rate: 0.52 + Math.random() * 0.05,
+        pan,
+        lowpass: 420,
+        reverb: 0.02,
+      });
     }
   }
 

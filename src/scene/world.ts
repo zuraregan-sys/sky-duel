@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { LANDMARKS } from '../../shared/terrain';
+import { makeSkyEnvironment } from './environment';
 
 function makeSky(): THREE.Mesh {
   const geo = new THREE.SphereGeometry(11000, 32, 20);
@@ -174,10 +175,12 @@ export class World {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
-    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 16000);
+    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 1.2, 16000);
     this.camera.position.set(0, 430, 60);
 
     this.scene.fog = new THREE.Fog(FOG_COLOR, FOG_NEAR, FOG_FAR);
+    this.scene.environment = makeSkyEnvironment(this.renderer);
+    this.scene.environmentIntensity = 0.65;
 
     this.sky = makeSky();
     this.sky.frustumCulled = false;
@@ -324,68 +327,60 @@ export class World {
   }
 
   private buildIslands() {
-    const greens = new THREE.MeshStandardMaterial({ color: 0x6f9159, roughness: 0.9, flatShading: true, emissive: 0x1c2a16, emissiveIntensity: 0.65 });
-    const sand = new THREE.MeshStandardMaterial({ color: 0xe2d0a4, roughness: 0.95, flatShading: true, emissive: 0x2c2519, emissiveIntensity: 0.7 });
-    const rock = new THREE.MeshStandardMaterial({ color: 0x7d827c, roughness: 0.92, flatShading: true, emissive: 0x1d2020, emissiveIntensity: 0.55 });
-    const snow = new THREE.MeshStandardMaterial({ color: 0xe8eef2, roughness: 0.8, flatShading: true, emissive: 0x30383d, emissiveIntensity: 0.45 });
+    const sand = new THREE.Color('#e2d0a4');
+    const green = new THREE.Color('#6f9159');
+    const rock = new THREE.Color('#7d827c');
+    const snow = new THREE.Color('#e8eef2');
     for (const land of LANDMARKS) {
-      const group = new THREE.Group();
-      const base = land.radius;
-      const height = land.height;
-      if (land.kind === 'island') {
-        const shore = new THREE.Mesh(new THREE.ConeGeometry(base, height * 0.34, 9), sand);
-        shore.position.y = height * 0.13;
-        shore.rotation.y = land.x * 0.001;
-        shore.receiveShadow = true;
-        group.add(shore);
-        const hill = new THREE.Mesh(new THREE.ConeGeometry(base * 0.78, height, 9), greens);
-        hill.position.y = height * 0.42;
-        hill.rotation.y = land.z * 0.001;
-        hill.castShadow = true;
-        hill.receiveShadow = true;
-        group.add(hill);
-        for (let i = 0; i < 4; i++) {
-          const r = new THREE.Mesh(new THREE.DodecahedronGeometry(base * (0.05 + Math.random() * 0.08), 0), rock);
-          const a = Math.random() * Math.PI * 2;
-          const d = base * (0.45 + Math.random() * 0.5);
-          r.position.set(Math.cos(a) * d, height * 0.12, Math.sin(a) * d);
-          r.scale.y = 0.6 + Math.random();
-          r.castShadow = true;
-          r.receiveShadow = true;
-          group.add(r);
+      const geo = new THREE.ConeGeometry(land.radius, land.height, 48, 14, false);
+      geo.translate(0, land.height / 2, 0);
+      const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+      const colors = new Float32Array(pos.count * 3);
+      const c = new THREE.Color();
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const ang = Math.atan2(z, x);
+        const t = Math.min(1, Math.max(0, y / land.height));
+        const noise =
+          1 +
+          (Math.sin(ang * 5 + land.x * 0.013) * 0.05 +
+            Math.sin(ang * 9 + land.z * 0.017) * 0.025) *
+            (1 - t * 0.55);
+        pos.setX(i, x * noise);
+        pos.setZ(i, z * noise);
+        pos.setY(i, y + Math.sin(ang * 7 + t * 11 + land.z * 0.01) * land.height * 0.018 * (1 - t));
+        if (land.kind === 'island') {
+          if (t < 0.14) c.copy(sand);
+          else if (t < 0.72) c.copy(green);
+          else c.copy(rock);
+        } else {
+          if (t < 0.2) c.copy(green);
+          else if (t < 0.64) c.copy(rock);
+          else c.copy(snow);
         }
-      } else {
-        // Layered mountain: rocky core, green lower skirt, snow cap.
-        const core = new THREE.Mesh(new THREE.ConeGeometry(base, height, 14), rock);
-        core.position.y = height / 2;
-        core.rotation.y = land.x * 0.002;
-        core.castShadow = true;
-        core.receiveShadow = true;
-        group.add(core);
-        const skirt = new THREE.Mesh(new THREE.ConeGeometry(base * 1.02, height * 0.3, 14), greens);
-        skirt.position.y = height * 0.15;
-        skirt.rotation.y = land.z * 0.002;
-        skirt.castShadow = true;
-        skirt.receiveShadow = true;
-        group.add(skirt);
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(base * 0.34, height * 0.3, 12), snow);
-        cap.position.y = height * 0.85;
-        cap.rotation.y = land.x * 0.003;
-        cap.castShadow = true;
-        group.add(cap);
-        for (let i = 0; i < 7; i++) {
-          const r = new THREE.Mesh(new THREE.DodecahedronGeometry(base * (0.08 + Math.random() * 0.16), 0), rock);
-          const a = Math.random() * Math.PI * 2;
-          const d = base * (0.5 + Math.random() * 0.42);
-          r.position.set(Math.cos(a) * d, height * (0.08 + Math.random() * 0.12), Math.sin(a) * d);
-          r.scale.y = 0.7 + Math.random() * 1.2;
-          r.castShadow = true;
-          r.receiveShadow = true;
-          group.add(r);
-        }
+        const shade = 0.86 + Math.sin(ang * 3 + t * 8) * 0.07;
+        colors[i * 3] = c.r * shade;
+        colors[i * 3 + 1] = c.g * shade;
+        colors[i * 3 + 2] = c.b * shade;
       }
-      group.position.set(land.x, 0, land.z);
-      this.scene.add(group);
+      pos.needsUpdate = true;
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geo.computeVertexNormals();
+      const mat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.92,
+        metalness: 0.02,
+        emissive: 0x151b18,
+        emissiveIntensity: 0.35,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.position.set(land.x, -0.8, land.z);
+      this.scene.add(mesh);
     }
   }
 

@@ -147,10 +147,11 @@ export class Sound {
     const jetStart = Math.min(3, Math.max(0, jet.duration - 6));
     const jetLen = Math.min(6, jet.duration - jetStart);
     this.buffers.jetLoop = this.loopify(this.normalize(this.slice(jet, jetStart, jetLen), 0.72));
-    // Cut individual reports out of the recorded burst. Keep them short: a
-    // long slice carries the next rounds and turns every shot into a burst.
-    const shots = this.splitGunShots(gun, 4, 0.14);
-    this.buffers.guns = shots.length ? shots : [this.normalize(this.slice(gun, 0, Math.min(0.18, gun.duration)), 0.85)];
+    // The new recording is a single rifle report, not a burst: use the whole
+    // shot with its tail so rapid fire has body instead of a click track.
+    const gunStart = this.onset(gun);
+    const gunLen = Math.min(0.5, gun.duration - gunStart);
+    this.buffers.guns = [this.normalize(this.fadeShot(this.mono(this.slice(gun, gunStart, gunLen))), 0.9)];
     this.buffers.explosions = [this.normalize(explosion, 0.95)];
     const ping = this.normalize(impact, 0.85);
     for (const zone of ['wing', 'engine', 'pilot', 'tail', 'fuselage'] as const) {
@@ -186,6 +187,17 @@ export class Sound {
     const inv = 1 / buf.numberOfChannels;
     for (let i = 0; i < dst.length; i++) dst[i] *= inv;
     return out;
+  }
+
+  /** First non-silent sample, used to trim leading air from a recording. */
+  private onset(buf: AudioBuffer): number {
+    const data = buf.getChannelData(0);
+    const sr = buf.sampleRate;
+    const step = Math.max(1, Math.floor(sr * 0.002));
+    for (let i = 0; i < data.length; i += step) {
+      if (Math.abs(data[i]) > 0.02) return Math.max(0, i / sr - 0.004);
+    }
+    return 0;
   }
 
   /** Apply very short fades so a sliced shot cannot click at the seams. */
@@ -898,14 +910,14 @@ export class Sound {
   gun(own = true, pan = 0, dist = 0) {
     if (!this.ready) return;
     const buf = pick(this.buffers.guns);
-    const vol = own ? 0.5 : clamp(0.5 / (1 + dist / 240), 0.02, 0.4);
+    const vol = own ? 0.58 : clamp(0.5 / (1 + dist / 240), 0.02, 0.4);
     this.playBuffer(buf, {
       gain: vol,
-      rate: 0.99 + Math.random() * 0.02,
+      rate: 0.995 + Math.random() * 0.015,
       pan,
       delay: own ? 0 : Math.min(0.6, dist / 343),
-      lowpass: own ? 14000 : clamp(8000 / (1 + dist / 450), 600, 8000),
-      reverb: own ? 0.05 : 0.16,
+      lowpass: own ? 11000 : clamp(8000 / (1 + dist / 450), 600, 8000),
+      reverb: own ? 0.08 : 0.16,
     });
   }
 
@@ -992,7 +1004,7 @@ export class Sound {
     if (this.engineSrc && this.engineGain && this.engineFilter) {
       const rate = kind === 'prop' ? 0.7 + ratio * 0.55 + th * 0.1 : 0.78 + ratio * 0.42 + th * 0.16;
       this.engineSrc.playbackRate.setTargetAtTime(rate, t, 0.35);
-      this.engineGain.gain.setTargetAtTime(alive ? (0.32 + th * 0.5) * (0.6 + ratio * 0.4) : 0, t, 0.18);
+      this.engineGain.gain.setTargetAtTime(alive ? (0.12 + th * 0.23) * (0.55 + ratio * 0.45) : 0, t, 0.18);
       this.engineFilter.frequency.setTargetAtTime(450 + ratio * 1900 + th * 800, t, 0.25);
     }
     if (this.windGain && this.windFilter) {

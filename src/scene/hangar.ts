@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PLANE_BY_ID, type PlaneSpec } from '../../shared/planes';
 import { createPlaneMesh, type PlaneMesh } from './models';
+import { makeSkyEnvironment } from './environment';
 
 /**
  * One small WebGL stage shared by the whole hangar. Cards use cached renders
@@ -43,6 +44,8 @@ export class HangarPreview {
 
     const hemi = new THREE.HemisphereLight(0xbfe6ff, 0x22333d, 1.5);
     this.scene.add(hemi);
+    this.scene.environment = makeSkyEnvironment(this.renderer);
+    this.scene.environmentIntensity = 0.8;
 
     const key = new THREE.DirectionalLight(0xfff1d4, 3.4);
     key.position.set(6, 9, 7);

@@ -2,7 +2,7 @@
 
 Arcade-sim aerial PvP in the browser. Mouse-aim dogfighting with a real energy model, locational damage, a propeller-to-jet hangar and a persistent XP/credit progression.
 
-Live build: **https://sky-duel.zuraregan.workers.dev**  
+Live build: **https://sky-duel.zuraregan.workers.dev** · short link: **https://sky.zuraregan.workers.dev**  
 Repo: **https://github.com/zuraregan-sys/sky-duel**
 
 ![Sky Duel](docs/screenshot.jpg)
@@ -91,7 +91,7 @@ Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owne
 - **Water impacts:** crashing into the sea raises a spray plume, mist, an expanding surface ripple and a dedicated splash sound instead of the explosion effect.
 - **Critical hull fire:** at 30% hull or below the airframe catches fire — attached flame sprites plus a trailing fire/smoke plume, and a pulsing ember ring on the radar — so opponents can see it is nearly dead.
 - **Ammo per airframe:** each plane carries 72–96 salvos, roughly 10–15 seconds of continuous fire. Runs dry after a real burst, forces a 2.8-second reload and the HUD warns below 25%.
-- **Recorded audio with a synthesised fallback:** CC0 recordings of a propeller loop, an F-22 turbine idle, a cannon shot, an explosion and a metal impact are bundled under `public/audio` (see [CREDITS.md](CREDITS.md)). The engine is pitched by RPM in real time; distant gunfire and explosions are delayed by the speed of sound, panned by direction and lose their highs over distance. Synthetic layers remain as a fallback if the files cannot load, and wind, buffet, stall horn, damage alarm and level-up complete the mix.
+- **Recorded audio with a synthesised fallback:** CC0 recordings of a propeller loop, an F-22 turbine idle, a close rifle report, an explosion and a metal impact are bundled under `public/audio` (see [CREDITS.md](CREDITS.md)). The engine is pitched by RPM in real time; distant gunfire and explosions are delayed by the speed of sound, panned by direction and lose their highs over distance. Synthetic layers remain as a fallback if the files cannot load, and wind, buffet, stall horn, damage alarm and level-up complete the mix. Engine gain is mixed well below weapons and wind so the continuous loop does not bury the fight.
 
 ## Hangar and progression
 
@@ -101,7 +101,7 @@ The hangar shows a live 3D inspection stage: each card carries a rendered thumbn
 
 Sky, volumetric-style billboard clouds, islands and the animated sea are procedural and run in a single pass each. Water uses domain-warped multi-octave noise (no visible tiling), fresnel sky reflection and sun glitter; clouds are instanced soft billboards with distance haze. The sun casts tightened PCF shadows on the aircraft, and low flying adds a contact shadow on the sea.
 
-The land layout is shared between renderer and server: islands have solid collision, and a large snow-capped mountain massif in the north-west provides terrain to fly around or hide behind. Ramming land destroys the aircraft; bots steer to climb over terrain. Explosions use a hot core flash, pressure ring, sparks, secondary blasts and tumbling airframe chunks.
+The land layout is shared between renderer and server: islands have solid collision, and a large snow-capped mountain massif in the north-west provides terrain to fly around or hide behind. Each landmass is a single vertex-coloured mesh rather than stacked cones, which removes the old flickering/z-fighting at island seams. Ramming land destroys the aircraft; bots steer to climb over terrain. Explosions use a hot core flash, pressure ring, sparks, secondary blasts and tumbling airframe chunks. Jet exhausts use layered core/plume cones whose length and brightness follow throttle and afterburner.
 
 ## Controls
 

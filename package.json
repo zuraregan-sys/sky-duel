@@ -9,6 +9,7 @@
     "build": "vite build",
     "check": "tsc --noEmit",
     "deploy": "npm run build && wrangler deploy",
+    "deploy:short": "wrangler deploy --config short/wrangler.jsonc",
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {

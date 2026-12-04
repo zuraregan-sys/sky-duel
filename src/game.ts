@@ -1457,7 +1457,10 @@ export class Game {
       r.tag.sprite.position.y += 8.6;
       const d = dist([r.pos.x, r.pos.y, r.pos.z], this.pos);
       r.tag.update(r.hp / Math.max(1, r.maxHp), d);
-      this.animateMesh(r.mesh, dt, 0.85, performance.now());
+      const remoteSpec = planeOf(r.plane);
+      const lastSample = r.samples[r.samples.length - 1];
+      const remoteThrottle = clamp((lastSample?.s ?? remoteSpec.speed * 0.7) / remoteSpec.speed, 0, 1);
+      this.animateMesh(r.mesh, dt, remoteThrottle, performance.now());
       const holeNow = performance.now();
       const burning = r.alive && r.hp > 0 && r.hp / Math.max(1, r.maxHp) <= 0.3;
       r.mesh.fire.visible = burning;
@@ -1482,8 +1485,32 @@ export class Game {
   private animateMesh(mesh: PlaneMesh | null, dt: number, throttle: number, now: number) {
     if (!mesh) return;
     mesh.prop.rotation.z += dt * (14 + throttle * 34);
-    const pulse = 0.75 + throttle * 0.55 + Math.sin(now * 0.03) * 0.06;
-    for (const g of mesh.glows) g.scale.setScalar(pulse);
+    const th = clamp(throttle, 0, 1);
+    if (mesh.jet) {
+      const ab = clamp((th - 0.55) / 0.45, 0, 1);
+      const flicker = 0.9 + Math.sin(now * 0.047) * 0.07 + Math.sin(now * 0.113) * 0.035;
+      for (const g of mesh.glows) {
+        const kind = g.userData.jetFlame as string | undefined;
+        if (!kind) continue;
+        const mat = g.material as THREE.MeshBasicMaterial;
+        if (kind === 'glow') {
+          g.scale.setScalar((0.82 + th * 0.42) * flicker);
+          mat.opacity = 0.6 + th * 0.4;
+        } else if (kind === 'outer') {
+          g.scale.set(0.8 + th * 0.3, 0.8 + th * 0.3, (0.72 + th * 1.05 + ab * 1.35) * flicker);
+          mat.opacity = 0.12 + th * 0.22 + ab * 0.28;
+        } else if (kind === 'inner') {
+          g.scale.set(0.75 + th * 0.4, 0.75 + th * 0.4, (0.55 + th * 0.8 + ab * 0.55) * flicker);
+          mat.opacity = 0.28 + th * 0.32 + ab * 0.25;
+        } else if (kind === 'spike') {
+          g.scale.set(0.6 + th * 0.5, 0.6 + th * 0.5, (0.35 + th * 0.7 + ab * 1.6) * flicker);
+          mat.opacity = 0.04 + th * 0.1 + ab * 0.22;
+        }
+      }
+    } else {
+      const pulse = 0.75 + th * 0.55 + Math.sin(now * 0.03) * 0.06;
+      for (const g of mesh.glows) g.scale.setScalar(pulse);
+    }
     const blink = Math.sin(now * 0.006) > 0.2;
     mesh.navLights.forEach((l, i) => {
       (l.material as THREE.MeshBasicMaterial).opacity = blink ? 1 : 0.15;

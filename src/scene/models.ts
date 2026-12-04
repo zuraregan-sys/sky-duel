@@ -902,20 +902,40 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       const nozzle = add(nozzleGeo, metalMat);
       nozzle.position.set(x, 0, cfg.nozzles.z);
       const glow = new THREE.Mesh(
-        new THREE.CircleGeometry(cfg.nozzles.r * 0.72, 16),
+        new THREE.CircleGeometry(cfg.nozzles.r * 0.72, 18),
         new THREE.MeshBasicMaterial({ color: new THREE.Color(accent), transparent: true, opacity: 0.95, side: THREE.DoubleSide }),
       );
       glow.position.set(x, 0, cfg.nozzles.z + 0.38);
+      glow.userData.jetFlame = 'glow';
       g.add(glow);
       glows.push(glow);
-      const flame = new THREE.Mesh(
-        new THREE.ConeGeometry(cfg.nozzles.r * 0.55, 1.7, 12, 1, true),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(accent), transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }),
+      const outer = new THREE.Mesh(
+        new THREE.ConeGeometry(cfg.nozzles.r * 0.62, 2.9, 16, 3, true),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(accent), transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false }),
       );
-      flame.rotation.x = Math.PI / 2;
-      flame.position.set(x, 0, cfg.nozzles.z + 0.9);
-      g.add(flame);
-      glows.push(flame);
+      outer.rotation.x = Math.PI / 2;
+      outer.position.set(x, 0, cfg.nozzles.z + 1.55);
+      outer.userData.jetFlame = 'outer';
+      g.add(outer);
+      glows.push(outer);
+      const inner = new THREE.Mesh(
+        new THREE.ConeGeometry(cfg.nozzles.r * 0.3, 1.5, 12, 2, true),
+        new THREE.MeshBasicMaterial({ color: 0xc9f4ff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
+      );
+      inner.rotation.x = Math.PI / 2;
+      inner.position.set(x, 0, cfg.nozzles.z + 0.82);
+      inner.userData.jetFlame = 'inner';
+      g.add(inner);
+      glows.push(inner);
+      const spike = new THREE.Mesh(
+        new THREE.ConeGeometry(cfg.nozzles.r * 0.24, 4.4, 10, 2, true),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(accent), transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false }),
+      );
+      spike.rotation.x = Math.PI / 2;
+      spike.position.set(x, 0, cfg.nozzles.z + 2.3);
+      spike.userData.jetFlame = 'spike';
+      g.add(spike);
+      glows.push(spike);
     }
   }
 

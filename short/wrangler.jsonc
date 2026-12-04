@@ -1,0 +1,7 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "sky",
+  "main": "index.js",
+  "compatibility_date": "2026-03-01",
+  "workers_dev": true
+}

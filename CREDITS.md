@@ -9,7 +9,7 @@ normalised and filtered by the game at runtime.
 | --- | --- | --- | --- | --- |
 | `public/audio/prop-loop.mp3` | 75 Hz Flying Plane Sound Loop | TheRandomSoundByte2637 | https://freesound.org/s/607776/ | CC0 |
 | `public/audio/jet-idle.mp3` | Idle F-22 Jet Plane | qubodup | https://freesound.org/s/187734/ | CC0 |
-| `public/audio/gun.mp3` | Clean Machine Gun Burst | qubodup | https://freesound.org/s/482122/ | CC0 |
+| `public/audio/gun.mp3` | Assault Rifle (Single Burst) | Keatonmcq | https://freesound.org/s/160590/ | CC0 |
 | `public/audio/explosion.mp3` | Short Explosion | animationIsaac | https://freesound.org/s/207322/ | CC0 |
 | `public/audio/impact.mp3` | HeavyBulletPing | wilhellboy | https://freesound.org/s/351371/ | CC0 |
 

@@ -119,6 +119,25 @@ export function qLookDir(dir: Vec3, roll = 0): Quat {
   return roll ? qMul(q, qAxis([0, 0, 1], roll)) : q;
 }
 
+/**
+ * Orientation looking along `dir` while keeping the supplied up hint. Unlike
+ * qLookDir, this does not snap to world up when the nose passes through the
+ * vertical, so loops and inverted flight stay smooth.
+ */
+export function qLookDirWithUp(dir: Vec3, upHint: Vec3): Quat {
+  const f = norm(dir);
+  const back: Vec3 = [-f[0], -f[1], -f[2]];
+  let up = norm(upHint);
+  const along = dot(up, back);
+  up = norm([up[0] - back[0] * along, up[1] - back[1] * along, up[2] - back[2] * along]);
+  if (len(up) < 1e-4) {
+    up = Math.abs(back[0]) < 0.9 ? norm(cross(back, [1, 0, 0])) : norm(cross(back, [0, 0, 1]));
+  }
+  const right = norm(cross(up, back));
+  const realUp = cross(back, right);
+  return qFromBasis(right, realUp, back);
+}
+
 export function qAngle(a: Quat, b: Quat): number {
   const d = Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]);
   return 2 * Math.acos(Math.min(1, d));

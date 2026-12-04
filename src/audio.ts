@@ -191,7 +191,7 @@ export class Sound {
       'prop-loop.mp3',
       'jet-idle.mp3',
       'gun.mp3',
-      'gun-50cal.wav',
+      'gun-50cal-v2.wav',
       'explosion.mp3',
       'impact.mp3',
       'reload.mp3',
@@ -233,7 +233,7 @@ export class Sound {
       ? this.normalize(this.fadeShot(this.mono(this.slice(legacy, this.onset(legacy), 0.45))), 0.9)
       : null;
     const gunFiles: Array<[GunSample, string, number]> = [
-      ['fifty', 'gun-50cal.wav', 0.3],
+      ['fifty', 'gun-50cal-v2.wav', 0.58],
       ['light', 'gun-light.mp3', 0.38],
       ['medium', 'gun-medium.mp3', 0.55],
       ['heavy', 'gun-heavy.mp3', 0.9],

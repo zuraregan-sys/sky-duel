@@ -22,6 +22,7 @@ import {
   qConj,
   qForward,
   qLookDir,
+  qLookDirWithUp,
   qMul,
   qRight,
   qRotate,
@@ -2104,7 +2105,7 @@ export class Game {
       return qForward(this.q);
     }
     let d = norm([point.x - this.pos[0], point.y - this.pos[1], point.z - this.pos[2]]);
-    d[1] = clamp(d[1], -0.93, 0.9);
+    d[1] = clamp(d[1], -0.985, 0.985);
     return norm(d);
   }
 
@@ -2168,7 +2169,9 @@ export class Game {
     const omega = spec.turn * lowSpeedBoost * control * this.stick * (1 - stall * 0.4);
     const prevForward = forward;
     const step = Math.min(omega * dt, err);
-    this.q = qRotateTowards(this.q, qLookDir(desired, 0), step);
+    // Keep the aircraft's current up hint instead of snapping to world up, so
+    // the nose can be pushed through the vertical for loops and inverted flight.
+    this.q = qRotateTowards(this.q, qLookDirWithUp(desired, qUp(this.q)), step);
     const fwd = qForward(this.q);
 
     // G loading and turn-induced drag bleed energy. A real airframe tops out
@@ -2200,9 +2203,10 @@ export class Game {
     } else {
       let diff = this.bank - this.roll;
       diff = ((diff + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
-      // Ease back toward the bank angle gently: a roll held with A/D should
-      // coast for a moment after release instead of snapping back level.
-      this.roll += diff * Math.min(1, dt * 0.95);
+      // Only auto-level small deviations. Large rolls and inverted attitudes
+      // hold until the pilot rolls back, instead of being forced upright.
+      const rate = Math.abs(diff) < 0.55 ? 0.9 : 0.1;
+      this.roll += diff * Math.min(1, dt * rate);
     }
     if (this.roll > Math.PI * 2) this.roll -= Math.PI * 2;
     else if (this.roll < -Math.PI * 2) this.roll += Math.PI * 2;
@@ -2632,8 +2636,14 @@ export class Game {
       this.camPos.lerp(desired, 1 - Math.exp(-dt * follow));
       cam.position.copy(this.camPos);
 
-      // Mostly world-up: the horizon stays readable while the aircraft rolls.
-      const upTarget = lookBack ? [0, 1, 0] : norm(lerpVec([0, 1, 0], up, 0.48));
+      // Blend toward the aircraft's up axis once the wings pass ~60°, so an
+      // inverted aircraft stays inverted instead of collapsing the camera up
+      // vector and flipping the view.
+      const worldUp: Vec3 = [0, 1, 0];
+      const upright = clamp(dot(up, worldUp), -1, 1);
+      let upMix = clamp((0.42 - upright) / 0.34, 0, 1);
+      upMix = upMix * upMix * (3 - 2 * upMix);
+      const upTarget = lookBack ? worldUp : norm(lerpVec(worldUp, up, upMix));
       this.camUp
         .lerp(new THREE.Vector3(upTarget[0], upTarget[1], upTarget[2]), 1 - Math.exp(-dt * 4.6))
         .normalize();

@@ -305,6 +305,10 @@ export class World {
   time = 0;
   private skyMat: THREE.ShaderMaterial;
   private cloudMat: THREE.ShaderMaterial;
+  private overcast: THREE.InstancedMesh | null = null;
+  private overcastBase: Float32Array | null = null;
+  private overcastDummy = new THREE.Object3D();
+  private stormBuild = 0;
   private hemi: THREE.HemisphereLight;
   private fill: THREE.DirectionalLight;
   private sunSprite: THREE.Sprite;
@@ -644,6 +648,8 @@ export class World {
     this.clouds = this.buildClouds();
     this.scene.add(this.clouds);
     this.cloudMat = this.clouds.material as THREE.ShaderMaterial;
+    this.overcast = this.buildOvercast();
+    this.scene.add(this.overcast);
 
     window.addEventListener('resize', () => this.resize());
   }
@@ -1012,10 +1018,12 @@ export class World {
         uFogNear: { value: FOG_NEAR * 0.7 },
         uFogFar: { value: FOG_FAR },
         uSunDir: { value: new THREE.Vector3(0.55, 0.62, -0.55).normalize() },
+        uBuild: { value: 0 },
       },
       vertexShader: /* glsl */ `
         attribute float aSeed;
         uniform vec3 uSunDir;
+        uniform float uBuild;
         varying vec2 vUv;
         varying vec2 vLocal;
         varying vec2 vSun;
@@ -1028,6 +1036,10 @@ export class World {
           vec4 mvCenter = modelViewMatrix * center;
           float sx = length(instanceMatrix[0].xyz);
           float sy = length(instanceMatrix[1].xyz);
+          // Storm build: the whole cloud field swells into a dense overcast.
+          float grow = 1.0 + uBuild * 1.15;
+          sx *= grow;
+          sy *= grow;
           // Only a slight roll, so the flat base and domed top stay upright.
           float ang = (aSeed - 0.5) * 0.42;
           float c = cos(ang);
@@ -1132,6 +1144,67 @@ export class World {
     inst.instanceMatrix.needsUpdate = true;
     geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
     return inst;
+  }
+
+  /**
+   * A giant second layer of cloud puffs that stays scaled to nothing until a
+   * storm builds, then blankets the sky from ~1.2 km up.
+   */
+  private buildOvercast(): THREE.InstancedMesh {
+    const count = 86;
+    const geo = new THREE.PlaneGeometry(1, 1);
+    const seeds = new Float32Array(count);
+    const base = new Float32Array(count * 6);
+    const inst = new THREE.InstancedMesh(geo, this.cloudMat, count);
+    inst.frustumCulled = false;
+    inst.castShadow = false;
+    inst.receiveShadow = false;
+    inst.renderOrder = 1;
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 250 + Math.sqrt(Math.random()) * 7800;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      const y = 1150 + Math.random() * 620;
+      const w = 1500 + Math.random() * 1700;
+      const h = 700 + Math.random() * 620;
+      const rot = (Math.random() - 0.5) * 0.12;
+      base[i * 6] = x;
+      base[i * 6 + 1] = y;
+      base[i * 6 + 2] = z;
+      base[i * 6 + 3] = w;
+      base[i * 6 + 4] = h;
+      base[i * 6 + 5] = rot;
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(0, 0, rot);
+      dummy.scale.set(0.001, 0.001, 1);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+      seeds[i] = Math.random();
+    }
+    (inst.instanceMatrix as THREE.InstancedBufferAttribute).setUsage(THREE.DynamicDrawUsage);
+    inst.instanceMatrix.needsUpdate = true;
+    geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+    this.overcastBase = base;
+    return inst;
+  }
+
+  private updateOvercast() {
+    const inst = this.overcast;
+    const base = this.overcastBase;
+    if (!inst || !base) return;
+    const s = Math.max(0.0001, this.stormBuild);
+    const dummy = this.overcastDummy;
+    for (let i = 0; i < inst.count; i++) {
+      const o = i * 6;
+      dummy.position.set(base[o], base[o + 1], base[o + 2]);
+      dummy.rotation.set(0, 0, base[o + 5]);
+      dummy.scale.set(base[o + 3] * s, base[o + 4] * s, 1);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
   }
 
   private buildRain() {
@@ -1262,12 +1335,23 @@ export class World {
     this.gradePass.uniforms.uStorm.value = mix;
 
     const cu = this.cloudMat.uniforms;
+    const buildTarget =
+      this.weatherKind === 'storm' || this.weatherKind === 'rain'
+        ? 1
+        : this.weatherKind === 'cloudy'
+          ? 0.25
+          : 0;
+    this.stormBuild +=
+      (buildTarget - this.stormBuild) *
+      (1 - Math.exp(-dt * (buildTarget > this.stormBuild ? 0.16 : 0.08)));
     (cu.uShade.value as THREE.Color).lerpColors(clear.cloud, storm.cloud, mix);
     cu.uStorm.value = mix;
-    cu.uOpacity.value = 0.9 + mix * 0.1;
+    cu.uOpacity.value = Math.min(1, 0.9 + mix * 0.1 + this.stormBuild * 0.06);
+    cu.uBuild.value = this.stormBuild;
     (cu.uFogColor.value as THREE.Color).copy(fog.color);
+    this.updateOvercast();
 
-    this.clouds.rotation.y += dt * (0.0028 + mix * 0.009);
+    this.clouds.rotation.y += dt * (0.0028 + mix * 0.009 + this.stormBuild * 0.004);
 
     this.rain.position.copy(this.camera.position);
     if (mix > 0.04) {

@@ -1272,15 +1272,15 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     slot.value.set(local[0], local[1], local[2], Math.min(0.07, strength));
   };
 
-  const addHole = (local: Vec3, zone: HitZone, size = 0.11) => {
-    if (holes.children.length >= 120) return;
-    const meta = { zone, side: local[0] < 0 ? 'L' : 'R' };
-    let n: Vec3;
-    if (zone === 'wing') n = [0, local[1] < -0.4 ? -1 : 1, 0];
-    else if (zone === 'engine') n = [0, 0.2, -1];
-    else if (zone === 'tail') n = [0, 0.35, 1];
-    else if (zone === 'pilot') n = [0, 1, 0.15];
-    else n = Math.abs(local[0]) > 0.25 ? [local[0] >= 0 ? 1 : -1, 0.15, 0] : [0, 1, 0];
+  const normalFor = (zone: HitZone, local: Vec3): Vec3 => {
+    if (zone === 'wing') return [0, local[1] < -0.4 ? -1 : 1, 0];
+    if (zone === 'engine') return [0, 0.2, -1];
+    if (zone === 'tail') return [0, 0.35, 1];
+    if (zone === 'pilot') return [0, 1, 0.15];
+    return Math.abs(local[0]) > 0.25 ? [local[0] >= 0 ? 1 : -1, 0.15, 0] : [0, 1, 0];
+  };
+
+  const surfaceAt = (local: Vec3, n: Vec3) => {
     const approxNormal = new THREE.Vector3(n[0], n[1], n[2]).normalize();
     g.updateMatrixWorld(true);
     const groupQ = g.quaternion.clone();
@@ -1300,7 +1300,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       ray.set(worldPoint.clone().addScaledVector(dir, -7), dir);
       hits = ray.intersectObjects(damageSurfaces, false);
     }
-    if (!hits.length) return;
+    if (!hits.length) return null;
     const hit = hits[0];
     const surfaceLocal = g.worldToLocal(hit.point.clone());
     let faceNormalW = hit.face
@@ -1308,9 +1308,21 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
       : normalW.clone();
     if (faceNormalW.dot(normalW) < 0) faceNormalW.negate();
     const normal = faceNormalW.clone().applyQuaternion(groupQ.clone().invert()).normalize();
-    const p = surfaceLocal.clone().addScaledVector(normal, 0.018);
+    return { point: surfaceLocal, normal };
+  };
+
+  const paintHole = (
+    surfaceLocal: THREE.Vector3,
+    normal: THREE.Vector3,
+    zone: HitZone,
+    size: number,
+    scattered = false,
+  ) => {
+    if (holes.children.length >= 150) return;
+    const meta = { zone, side: surfaceLocal.x < 0 ? 'L' : 'R' };
+    const p = surfaceLocal.clone().addScaledVector(normal, scattered ? 0.014 : 0.018);
     if (holePoints.length < 36) holePoints.push([p.x, p.y, p.z]);
-    const radius = size * (0.9 + Math.random() * 0.5);
+    const radius = size * (0.85 + Math.random() * 0.5);
     const orient = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
     const spin = Math.random() * Math.PI * 2;
     dent([p.x, p.y, p.z], 0.045 + radius * 0.22);
@@ -1372,6 +1384,99 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
         holes.add(streak);
       }
     }
+  };
+
+  /**
+   * Pick a random point on the airframe and punch another hole there. Hits
+   * usually arrive from one direction, so spreading battle damage over the
+   * wings, spine and tail keeps the airframe visibly torn from every camera
+   * angle.
+   */
+  const scatterHole = (prefer?: HitZone) => {
+    if (holes.children.length >= 150) return;
+    const roll = Math.random();
+    const zone: HitZone =
+      prefer && Math.random() < 0.15
+        ? prefer
+        : roll < 0.48
+          ? 'wing'
+          : roll < 0.74
+            ? 'fuselage'
+            : roll < 0.9
+              ? 'tail'
+              : 'engine';
+    let local: Vec3;
+    let n: Vec3;
+    if (zone === 'wing') {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const x = 1.1 + Math.random() * Math.max(0.2, cfg.wing.span * 0.85 - 1.1);
+      const top = Math.random() < 0.7;
+      local = [
+        side * x,
+        wingTopY(x) + (top ? 0.55 : -0.55),
+        cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span) + chordAt(x) * (0.15 + Math.random() * 0.6),
+      ];
+      n = [0, top ? 1 : -1, 0];
+    } else if (zone === 'tail') {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      local = [
+        side * (0.35 + Math.random() * 1.1),
+        cfg.tail.y + 0.55,
+        cfg.tail.z - 0.2 - Math.random() * 1.1,
+      ];
+      n = [0, 1, 0.2];
+    } else if (zone === 'engine' && cfg.cowl) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      local = [
+        side * (cfg.cowl.r + 0.55),
+        0.05 + Math.random() * 0.35,
+        cfg.cowl.z + (Math.random() - 0.5) * cfg.cowl.len * 0.8,
+      ];
+      n = [side, 0.1, 0];
+    } else if (zone === 'engine' && cfg.nozzles) {
+      const xs = cfg.nozzles.xs;
+      local = [
+        xs[Math.floor(Math.random() * xs.length)],
+        0.15 + Math.random() * 0.35,
+        cfg.nozzles.z + Math.random() * 0.8,
+      ];
+      n = [0, 0.2, 1];
+    } else {
+      const zMin = cfg.stations[0].z;
+      const zMax = cfg.stations[cfg.stations.length - 1].z;
+      const z = zMin + Math.random() * (zMax - zMin);
+      const rad = bodyRadiusAt(cfg.stations, z);
+      if (Math.random() < 0.45) {
+        local = [0, rad.ry + 0.55, z];
+        n = [0, 1, 0];
+      } else {
+        const side = Math.random() < 0.5 ? -1 : 1;
+        local = [side * (rad.rx + 0.55), 0.05 + Math.random() * 0.35, z];
+        n = [side, 0.15, 0];
+      }
+    }
+    const target = surfaceAt(local, n);
+    if (target) paintHole(target.point, target.normal, zone, 0.07 + Math.random() * 0.05, true);
+  };
+
+  const addHole = (local: Vec3, zone: HitZone, size = 0.11) => {
+    if (holes.children.length >= 150) return;
+    // Bullet impacts are never identical: jitter the hit over a wide patch of
+    // the airframe skin so repeated fire from one direction does not stack one
+    // huge blot on the same square metre.
+    const spreadX = zone === 'wing' ? 1.2 : 1.0;
+    const spreadZ = zone === 'wing' ? 1.0 : 2.4;
+    const jx = local[0] + (Math.random() - 0.5) * spreadX;
+    const jy = local[1] + (Math.random() - 0.5) * 0.5;
+    const jz = local[2] + (Math.random() - 0.5) * spreadZ;
+    const target = surfaceAt([jx, jy, jz], normalFor(zone, [jx, jy, jz]));
+    const exact = !!target && Math.random() < 0.55;
+    if (exact && target) paintHole(target.point, target.normal, zone, size);
+    // Fill the airframe out with impacts somewhere else. Even when the exact
+    // point is drawn, extra random scars keep the damage readable from the
+    // chase camera instead of hiding it all behind the fuselage.
+    if (holes.children.length < 150) scatterHole(zone);
+    if (holes.children.length < 150 && Math.random() < 0.55) scatterHole();
   };
 
   const detach = (zone: HitZone) => {

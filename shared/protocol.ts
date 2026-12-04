@@ -56,6 +56,7 @@ export type ClientMsg =
   | { t: 'crash' }
   | { t: 'respawn' }
   | { t: 'hangar' }
+  | { t: 'reset' }
   | { t: 'buy'; plane: string }
   | { t: 'select'; plane: string }
   | { t: 'ping'; ts: number };

@@ -70,7 +70,7 @@ All silhouettes are procedural, with the cues of their real counterparts: smooth
 | 16 | F-4 Phantom II | $20,000 | twin-engine heavyweight |
 | 20 | F-22 Raptor | $35,000 | apex stealth fighter |
 
-Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owned aircraft and the selected airframe persist per pilot.
+Kills pay **+300 XP and +$220**; assists pay **+120 XP / +$60**. Money, XP, owned aircraft and the selected airframe persist per pilot. The pause menu (**Esc**) has a two-step **RESET PROGRESS** button that wipes XP, credits, kills, deaths and owned aircraft back to the free Mustang.
 
 ## Combat
 
@@ -104,7 +104,7 @@ Sky, volumetric-style billboard clouds, islands and the animated sea are procedu
 | `H` | Hangar any time / launch from hangar |
 | `C` | Look back |
 | `M` | Mute |
-| `Esc` | Close overlays |
+| `Esc` | Pause / close overlays |
 
 ## Stack
 

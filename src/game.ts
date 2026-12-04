@@ -204,6 +204,7 @@ export class Game {
 
   // mode
   private mode: 'menu' | 'playing' | 'dead' | 'hangar' = 'menu';
+  private paused = false;
   private respawnAtMs = 0;
   private lastRespawnReq = 0;
   private pendingLaunch = false;
@@ -372,6 +373,12 @@ export class Game {
     this.ui.onRedeploy = () => this.requestRespawn(true);
     this.ui.onLaunch = () => this.launchFromHangar();
     this.ui.onCloseHangar = () => this.closeHangar();
+    this.ui.onResume = () => this.setPaused(false);
+    this.ui.onPauseHangar = () => {
+      this.setPaused(false);
+      this.enterHangar();
+    };
+    this.ui.onResetProgress = () => this.resetProgress();
     this.ui.onToggleMute = () => {
       const next = !this.sound.muted;
       this.sound.setMuted(next);
@@ -405,6 +412,7 @@ export class Game {
         if (e.code === 'Enter' && this.mode === 'menu') this.play();
         return;
       }
+      if (this.paused && e.code !== 'Escape') return;
       if (e.code === 'Tab') {
         e.preventDefault();
         this.showScore = true;
@@ -429,13 +437,24 @@ export class Game {
         return;
       }
       if (e.code === 'Escape') {
+        if (this.paused) {
+          this.setPaused(false);
+          return;
+        }
         if (this.ui.state === 'hangar') {
           if (this.mode === 'menu') this.ui.closeHangar();
           else this.launchFromHangar();
           return;
         }
-        this.showScore = false;
-        this.ui.showScore(false, [], this.myId);
+        if (this.showScore) {
+          this.showScore = false;
+          this.ui.showScore(false, [], this.myId);
+          return;
+        }
+        if (this.mode === 'playing' || this.mode === 'dead') {
+          this.setPaused(true);
+          return;
+        }
         return;
       }
       if (e.code === 'Enter' && this.mode === 'menu' && this.ui.state === 'menu') {
@@ -468,8 +487,9 @@ export class Game {
     });
     window.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
+      if (this.paused) return;
       const el = e.target as HTMLElement | null;
-      if (el?.closest && el.closest('button, input, .screen.hangar')) return;
+      if (el?.closest && el.closest('button, input, .screen.hangar, .pause')) return;
       if (this.mode !== 'playing') return;
       this.firing = true;
       this.sound.init();
@@ -642,6 +662,8 @@ export class Game {
   }
 
   private spawn(self: { p: Vec3; q: Quat; plane: string }) {
+    this.paused = false;
+    this.ui.hidePause();
     this.myPlane = self.plane || this.myPlane;
     const spec = planeOf(this.myPlane);
     this.pos = [...self.p] as Vec3;
@@ -693,6 +715,8 @@ export class Game {
   }
 
   private adoptSpawn(p: Vec3, q: Quat, hp: number) {
+    this.paused = false;
+    this.ui.hidePause();
     this.alive = true;
     this.mode = 'playing';
     this.pos = [...p] as Vec3;
@@ -737,6 +761,8 @@ export class Game {
 
   private die(killerName: string, reason: string, detail = '') {
     if (this.mode === 'dead') return;
+    this.paused = false;
+    this.ui.hidePause();
     this.mode = 'dead';
     this.alive = false;
     this.firing = false;
@@ -770,6 +796,8 @@ export class Game {
 
   private enterHangar() {
     if (this.mode === 'hangar') return;
+    this.paused = false;
+    this.ui.hidePause();
     if (this.mode === 'menu') {
       this.ui.showHangar(this.profile);
       return;
@@ -811,6 +839,32 @@ export class Game {
       return;
     }
     this.ui.closeHangar();
+  }
+
+  private setPaused(on: boolean) {
+    if (on === this.paused) return;
+    if (on) {
+      if (this.mode !== 'playing' && this.mode !== 'dead') return;
+      this.paused = true;
+      this.firing = false;
+      this.keys.clear();
+      this.ui.setCrosshair(this.mouseScreen.x, this.mouseScreen.y, false);
+      this.reticle.clear();
+      this.ui.showPause(this.profile);
+    } else {
+      this.paused = false;
+      this.ui.hidePause();
+      this.lastFrame = performance.now();
+    }
+  }
+
+  private resetProgress() {
+    if (!this.net.connected) {
+      this.ui.toast('NOT CONNECTED', 'Progress reset needs a live arena link.', 'bad');
+      return;
+    }
+    this.ui.setPauseBusy('RESETTING...');
+    this.net.send({ t: 'reset' });
   }
 
   // ------------------------------------------------------------------ server events
@@ -1360,9 +1414,9 @@ export class Game {
           this.emitFireTrail(r.mesh, [r.pos.x, r.pos.y, r.pos.z], [r.quat.x, r.quat.y, r.quat.z, r.quat.w], [0, 0, 0]);
         }
       }
-      if (r.mesh.holePoints.length > 0 && holeNow - r.lastHoleSmoke > 190) {
+      if (r.mesh.holePoints.length > 0 && holeNow - r.lastHoleSmoke > 90) {
         r.lastHoleSmoke = holeNow;
-        this.emitHoleSmoke(r.mesh, [r.pos.x, r.pos.y, r.pos.z], [r.quat.x, r.quat.y, r.quat.z, r.quat.w], [0, 0, 0], 1);
+        this.emitHoleSmoke(r.mesh, [r.pos.x, r.pos.y, r.pos.z], [r.quat.x, r.quat.y, r.quat.z, r.quat.w], [0, 0, 0], 4);
       }
       if (worstSystem(r.systems) > 0 && performance.now() - r.lastSmoke > 120) {
         r.lastSmoke = performance.now();
@@ -1786,7 +1840,7 @@ export class Game {
     color = 0xffffff,
     opacity = 0.9,
   ) {
-    if (this.particles.length > 320) return;
+    if (this.particles.length > 620) return;
     const mat = new THREE.SpriteMaterial({
       map: tex,
       color: new THREE.Color(color),
@@ -1802,7 +1856,7 @@ export class Game {
     this.particles.push({ sprite, vel: vel.clone(), life, maxLife: life, size0: s0, size1: s1, opacity });
   }
 
-  private emitHoleSmoke(mesh: PlaneMesh, pos: Vec3, q: Quat, vel: Vec3, max = 2) {
+  private emitHoleSmoke(mesh: PlaneMesh, pos: Vec3, q: Quat, vel: Vec3, max = 3) {
     const pts = mesh.holePoints;
     if (!pts.length) return;
     const count = Math.min(max, pts.length);
@@ -1812,17 +1866,17 @@ export class Game {
       this.addParticle(
         new THREE.Vector3(world[0], world[1], world[2]),
         new THREE.Vector3(
-          -vel[0] * 0.025 + (Math.random() - 0.5) * 1.2,
-          0.5 + Math.random() * 1.2,
-          -vel[2] * 0.025 + (Math.random() - 0.5) * 1.2,
+          -vel[0] * 0.018 + (Math.random() - 0.5) * 1.5,
+          0.7 + Math.random() * 1.6,
+          -vel[2] * 0.018 + (Math.random() - 0.5) * 1.5,
         ),
-        0.9 + Math.random() * 0.8,
-        0.3 + Math.random() * 0.2,
-        1.6 + Math.random() * 1.4,
+        1.2 + Math.random() * 1.1,
+        0.5 + Math.random() * 0.4,
+        5.5 + Math.random() * 3.0,
         this.smokeTex,
         false,
-        0x6c7276,
-        0.38,
+        0x565b5f,
+        0.55,
       );
     }
   }
@@ -1890,9 +1944,9 @@ export class Game {
   private updateHoleSmoke(now: number) {
     if (!this.alive || this.mode !== 'playing' || !this.ownMesh) return;
     const damaged = this.ownMesh.holePoints.length > 0 || worstSystem(this.systems) > 0;
-    if (!damaged || now - this.lastHoleSmokeAt < 170) return;
+    if (!damaged || now - this.lastHoleSmokeAt < 60) return;
     this.lastHoleSmokeAt = now;
-    this.emitHoleSmoke(this.ownMesh, this.pos, this.visualQ, this.vel, 2);
+    this.emitHoleSmoke(this.ownMesh, this.pos, this.visualQ, this.vel, 5);
   }
 
   private emitOwnDamageSmoke() {
@@ -2035,7 +2089,7 @@ export class Game {
     if (this.mode === 'menu' && (this.ui.state === 'menu' || this.ui.state === 'hangar')) {
       this.updateMenu(dt);
     } else {
-      if (this.mode === 'playing') this.updateFlight(dt, now);
+      if (this.mode === 'playing' && !this.paused) this.updateFlight(dt, now);
       if (this.mode === 'dead' && this.ui.state !== 'hangar') {
         this.updateRespawnCountdown(now);
       }
@@ -2058,7 +2112,7 @@ export class Game {
       this.ui.setCrosshair(
         this.mouseScreen.x,
         this.mouseScreen.y,
-        this.mode === 'playing' && this.ui.state === 'playing' && !this.showScore && !lookingBack,
+        this.mode === 'playing' && this.ui.state === 'playing' && !this.showScore && !lookingBack && !this.paused,
       );
       this.updateHud(now);
       this.drawMinimap(now);
@@ -2082,6 +2136,7 @@ export class Game {
       this.mode === 'playing' &&
       this.ui.state === 'playing' &&
       !this.showScore &&
+      !this.paused &&
       !this.keys.has('KeyC')
     ) {
       this.updateReticle(now);

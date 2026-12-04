@@ -72,6 +72,11 @@ export class UI {
   onRedeploy: () => void = () => {};
   onToggleMute: () => void = () => {};
   onLeave: () => void = () => {};
+  onResume: () => void = () => {};
+  onPauseHangar: () => void = () => {};
+  onResetProgress: () => void = () => {};
+  private resetArmed = false;
+  private resetTimer: number | undefined;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -91,6 +96,22 @@ export class UI {
     this.el['redeploy'].addEventListener('click', () => this.onRedeploy());
     this.el['death-hangar'].addEventListener('click', () => this.showHangar(this.profile));
     this.el['mute-btn'].addEventListener('click', () => this.onToggleMute());
+    this.el['pause-resume'].addEventListener('click', () => this.onResume());
+    this.el['pause-hangar'].addEventListener('click', () => this.onPauseHangar());
+    this.el['pause-reset'].addEventListener('click', () => {
+      const btn = this.el['pause-reset'];
+      if (btn.classList.contains('disabled')) return;
+      if (!this.resetArmed) {
+        this.resetArmed = true;
+        btn.textContent = 'CONFIRM RESET?';
+        btn.classList.add('danger');
+        if (this.resetTimer) window.clearTimeout(this.resetTimer);
+        this.resetTimer = window.setTimeout(() => this.disarmReset(), 4500);
+        return;
+      }
+      this.disarmReset();
+      this.onResetProgress();
+    });
     this.el['plane-grid'].addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
       const card = target.closest<HTMLElement>('[data-plane-id]');
@@ -146,6 +167,7 @@ export class UI {
       <div><kbd>TAB</kbd><span>scoreboard</span></div>
       <div><kbd>H</kbd><span>hangar any time</span></div>
       <div><kbd>C</kbd><span>look back</span></div>
+      <div><kbd>ESC</kbd><span>pause</span></div>
     </div>
     <div class="foot">EVERY KILL EARNS <b>+300 XP</b> &amp; <b>+$220</b> · 8 AIRCRAFT · 30 LEVELS</div>
   </div>
@@ -264,6 +286,20 @@ export class UI {
   <div class="score-table" data-el="score-rows"></div>
 </div>
 
+<div class="screen overlay pause hidden" id="pause">
+  <div class="pause-card">
+    <span class="pause-kicker">SORTIE SUSPENDED</span>
+    <h2>PAUSED</h2>
+    <p>Local controls are paused. The arena keeps running.</p>
+    <div class="pause-actions">
+      <button class="btn primary" data-el="pause-resume" id="pause-resume">RESUME</button>
+      <button class="btn ghost" data-el="pause-hangar" id="pause-hangar">HANGAR</button>
+      <button class="btn ghost" data-el="pause-reset" id="pause-reset">RESET PROGRESS</button>
+    </div>
+    <span class="pause-note">RESET CLEARS XP, CREDITS, KILLS AND OWNED AIRCRAFT</span>
+  </div>
+</div>
+
 <div class="screen overlay connecting hidden" id="connecting">
   <div class="connect-card">
     <div class="spinner"></div>
@@ -301,15 +337,48 @@ export class UI {
   }
 
   showMenu() {
+    this.hidePause();
     document.getElementById('hangar')?.classList.add('hidden');
     this.screen = 'menu';
     this.applyScreen();
   }
 
   showHud() {
+    this.hidePause();
     this.screen = 'playing';
     document.getElementById('hangar')?.classList.add('hidden');
     this.applyScreen();
+  }
+
+  showPause(profile: Profile | null) {
+    if (profile) this.profile = profile;
+    this.disarmReset();
+    document.getElementById('pause')?.classList.remove('hidden');
+  }
+
+  hidePause() {
+    this.disarmReset();
+    document.getElementById('pause')?.classList.add('hidden');
+  }
+
+  private disarmReset() {
+    this.resetArmed = false;
+    if (this.resetTimer) {
+      window.clearTimeout(this.resetTimer);
+      this.resetTimer = undefined;
+    }
+    const btn = this.el['pause-reset'];
+    if (btn) {
+      btn.textContent = 'RESET PROGRESS';
+      btn.classList.remove('danger');
+    }
+  }
+
+  setPauseBusy(text: string) {
+    const btn = this.el['pause-reset'];
+    if (!btn) return;
+    btn.textContent = text;
+    btn.classList.add('disabled');
   }
 
   setOnline(n: number) {
@@ -340,6 +409,7 @@ export class UI {
   }
 
   showHangar(profile: Profile | null) {
+    this.hidePause();
     if (profile) this.profile = profile;
     if (this.screen !== 'hangar') this.hangarReturn = this.screen;
     this.screen = 'hangar';

@@ -295,6 +295,9 @@ export class Arena {
       case 'hangar':
         this.onHangar(ws);
         break;
+      case 'reset':
+        this.onResetProgress(ws);
+        break;
       case 'buy':
         await this.onBuy(ws, m);
         break;
@@ -470,6 +473,28 @@ export class Arena {
     p.lastHit.clear();
     p.systems = emptySystems();
     this.broadcast({ t: 'sys', id: p.id, sys: p.systems });
+    this.broadcastRoster();
+  }
+
+  private onResetProgress(ws: WebSocket) {
+    const p = this.playerOf(ws);
+    if (!p || p.bot) return;
+    const prof = this.profileOf(p);
+    if (!prof) return;
+    prof.xp = 0;
+    prof.money = STARTING_MONEY;
+    prof.owned = ['mustang'];
+    prof.plane = 'mustang';
+    prof.kills = 0;
+    prof.deaths = 0;
+    p.kills = 0;
+    p.deaths = 0;
+    p.level = 1;
+    p.plane = 'mustang';
+    this.saveProfile(prof);
+    this.sendYou(p);
+    this.spawn(p, Date.now());
+    this.send(ws, { t: 'notice', text: 'Progress reset. Back to the P-51 Mustang.' });
     this.broadcastRoster();
   }
 

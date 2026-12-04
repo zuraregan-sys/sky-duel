@@ -111,6 +111,7 @@ export const pt: Dict = {
   'death.forfeit': 'DESISTÊNCIA',
   'death.lightning': 'RAIO',
   'death.by': 'POR',
+  'death.spectating': 'OBSERVANDO',
   'death.unknown': 'DESCONHECIDO',
   'death.destroyed': 'CÉLULA DESTRUÍDA',
   'death.detailCockpit': 'ACERTO NA CABINE',

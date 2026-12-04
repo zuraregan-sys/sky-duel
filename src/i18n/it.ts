@@ -111,6 +111,7 @@ export const it: Dict = {
   'death.forfeit': 'ABBANDONO',
   'death.lightning': 'FULMINE',
   'death.by': 'DA',
+  'death.spectating': 'OSSERVANDO',
   'death.unknown': 'SCONOSCIUTO',
   'death.destroyed': 'CELLULA DISTRUTTA',
   'death.detailCockpit': 'COLPO IN CABINA',

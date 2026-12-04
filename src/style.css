@@ -1828,6 +1828,81 @@ kbd {
   background: radial-gradient(circle at 50% 45%, rgba(60, 8, 12, 0.25), rgba(2, 7, 10, 0.78));
 }
 
+.death-spectate {
+  display: none;
+  margin-top: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.24em;
+  color: rgba(220, 235, 245, 0.55);
+}
+
+.death-spectate b {
+  color: var(--cyan);
+  letter-spacing: 0.12em;
+}
+
+/* Kill-cam: remove the full-screen funeral card and leave a compact bar
+   while the camera follows the enemy. */
+#death.spectating {
+  background: none;
+  backdrop-filter: none;
+  pointer-events: none;
+}
+
+#death.spectating .death-card {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 12px 22px 14px;
+  min-width: 300px;
+  text-align: center;
+  background: linear-gradient(170deg, rgba(5, 16, 22, 0.82), rgba(3, 9, 14, 0.9));
+  border: 1px solid rgba(94, 224, 255, 0.22);
+  border-top: 2px solid var(--amber);
+  clip-path: none;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
+  animation: none;
+  pointer-events: auto;
+}
+
+#death.spectating .death-kicker,
+#death.spectating .death-card h2,
+#death.spectating .death-by,
+#death.spectating .death-detail {
+  display: none;
+}
+
+#death.spectating .death-spectate {
+  display: block;
+}
+
+#death.spectating .death-respawn {
+  margin: 7px 0 0;
+}
+
+#death.spectating .death-btns {
+  margin-top: 10px;
+}
+
+html.touch-ui #death.spectating .death-card {
+  top: 54px;
+  min-width: 0;
+  width: min(78vw, 360px);
+  padding: 10px 14px 12px;
+}
+
+/* While the kill-cam runs, the flight HUD would only be noise. */
+#hud {
+  transition: opacity 0.3s linear;
+}
+
+#hud.spectating {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .death-card {
   text-align: center;
   padding: 34px 44px;

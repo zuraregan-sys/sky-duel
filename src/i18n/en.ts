@@ -119,6 +119,7 @@ export const en = {
   'death.forfeit': 'FORFEIT',
   'death.lightning': 'LIGHTNING',
   'death.by': 'BY',
+  'death.spectating': 'SPECTATING',
   'death.unknown': 'UNKNOWN',
   'death.destroyed': 'AIRFRAME DESTROYED',
   'death.detailCockpit': 'COCKPIT HIT',

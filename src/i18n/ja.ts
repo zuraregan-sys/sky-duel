@@ -111,6 +111,7 @@ export const ja: Dict = {
   'death.forfeit': '降伏',
   'death.lightning': '落雷',
   'death.by': '相手:',
+  'death.spectating': '観戦中',
   'death.unknown': '不明',
   'death.destroyed': '機体破壊',
   'death.detailCockpit': 'コックピット被弾',

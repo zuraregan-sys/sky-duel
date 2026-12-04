@@ -111,6 +111,7 @@ export const de: Dict = {
   'death.forfeit': 'AUFGEGEBEN',
   'death.lightning': 'BLITZ',
   'death.by': 'VON',
+  'death.spectating': 'BEOBACHTE',
   'death.unknown': 'UNBEKANNT',
   'death.destroyed': 'ZELLE ZERSTÖRT',
   'death.detailCockpit': 'COCKPIT-TREFFER',

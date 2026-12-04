@@ -111,6 +111,7 @@ export const zh: Dict = {
   'death.forfeit': '认输',
   'death.lightning': '雷击',
   'death.by': '来自',
+  'death.spectating': '观战中',
   'death.unknown': '未知',
   'death.destroyed': '机体损毁',
   'death.detailCockpit': '座舱中弹',

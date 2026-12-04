@@ -111,6 +111,7 @@ export const fr: Dict = {
   'death.forfeit': 'ABANDON',
   'death.lightning': 'FOUDRE',
   'death.by': 'PAR',
+  'death.spectating': 'OBSERVATION',
   'death.unknown': 'INCONNU',
   'death.destroyed': 'CELLULE DÉTRUITE',
   'death.detailCockpit': 'TOUCHE AU POSTE',

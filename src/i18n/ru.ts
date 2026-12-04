@@ -111,6 +111,7 @@ export const ru: Dict = {
   'death.forfeit': 'СДАЛСЯ',
   'death.lightning': 'МОЛНИЯ',
   'death.by': 'ОТ',
+  'death.spectating': 'НАБЛЮДЕНИЕ',
   'death.unknown': 'НЕИЗВЕСТЕН',
   'death.destroyed': 'ПЛАНЕР УНИЧТОЖЕН',
   'death.detailCockpit': 'ПОПАДАНИЕ В КАБИНУ',

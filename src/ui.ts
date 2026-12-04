@@ -419,6 +419,9 @@ export class UI {
     <div class="death-kicker" data-i18n="death.signal">SIGNAL LOST</div>
     <h2 data-el="death-title">SHOT DOWN</h2>
     <p class="death-by"><span data-i18n="death.by">BY</span> <b data-el="death-by">UNKNOWN</b></p>
+    <div class="death-spectate" data-el="death-spectate">
+      <span data-i18n="death.spectating">SPECTATING</span> <b data-el="spectate-name">—</b>
+    </div>
     <div class="death-detail" data-el="death-detail">AIRFRAME DESTROYED</div>
     <div class="death-respawn"><span data-i18n="death.redeployIn">REDEPLOY IN</span> <b data-el="death-count">4</b></div>
     <div class="death-btns">
@@ -906,6 +909,8 @@ export class UI {
   showDeath(killer: string, plane: string, detail = t('death.destroyed'), title = t('death.shotDown')) {
     this.screen = 'dead';
     this.hangarReturn = 'dead';
+    document.getElementById('death')?.classList.remove('spectating');
+    document.getElementById('hud')?.classList.remove('spectating');
     this.el['death-title'].textContent = title;
     this.el['death-by'].textContent = killer ? killer.toUpperCase() : t('death.theSea');
     this.el['death-detail'].textContent = detail;
@@ -914,11 +919,23 @@ export class UI {
     void plane;
   }
 
+  /** Switch the death overlay into the compact kill-cam bar for a named enemy. */
+  setSpectate(name: string | null) {
+    const panel = document.getElementById('death');
+    if (!panel) return;
+    panel.classList.toggle('spectating', !!name);
+    document.getElementById('hud')?.classList.toggle('spectating', !!name);
+    const label = this.el['spectate-name'];
+    if (label) label.textContent = name ? name.toUpperCase() : '—';
+  }
+
   updateRespawn(n: number) {
     this.el['death-count'].textContent = String(Math.max(0, Math.ceil(n)));
   }
 
   hideDeath() {
+    document.getElementById('death')?.classList.remove('spectating');
+    document.getElementById('hud')?.classList.remove('spectating');
     this.screen = 'playing';
     this.applyScreen();
   }

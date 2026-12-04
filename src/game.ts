@@ -462,6 +462,7 @@ export class Game {
   private pendingLaunch = false;
   private launchRetryAt = 0;
   private deathPos: Vec3 = [0, 0, 0];
+  private spectateId = '';
 
   // input
   private keys = new Set<string>();
@@ -1156,6 +1157,7 @@ export class Game {
     this.aim = qForward(this.q);
     this.respawnAtMs = 0;
     this.deathPos = [...this.pos] as Vec3;
+    this.spectateId = '';
     this.ensureOwnMesh();
     this.ownMesh!.resetDamage();
     this.ownMesh!.group.visible = true;
@@ -1230,7 +1232,7 @@ export class Game {
     this.ui.showHud();
   }
 
-  private die(killerName: string, reason: string, detail = '') {
+  private die(killerName: string, reason: string, detail = '', killerId: string | null = null) {
     if (this.mode === 'dead') return;
     this.paused = false;
     this.ui.hidePause();
@@ -1239,6 +1241,7 @@ export class Game {
     this.firing = false;
     this.hp = 0;
     this.deathPos = [...this.pos] as Vec3;
+    this.spectateId = killerId && this.remotes.has(killerId) ? killerId : '';
     this.respawnAtMs = performance.now() + RESPAWN_MS;
     this.lastRespawnReq = 0;
     if (this.ownMesh) this.ownMesh.group.visible = false;
@@ -1255,6 +1258,7 @@ export class Game {
                 ? t('death.lightning')
                 : t('death.shotDown');
     this.ui.showDeath(killerName, planeOf(this.myPlane).name, detail, title);
+    this.ui.setSpectate(this.spectateId ? killerName : null);
     this.ui.setCrosshairMsg(null);
     this.ui.setStall(0);
     this.sound.setStall(false);
@@ -1587,6 +1591,7 @@ export class Game {
         m.killerName || (m.reason === 'hangar' ? t('death.theHangar') : t('death.theSea')),
         m.reason,
         detail,
+        m.killer,
       );
     } else if (m.victim === this.myId && this.mode === 'hangar') {
       const label =
@@ -2521,11 +2526,12 @@ export class Game {
       r.mesh.group.visible = true;
       r.mesh.group.position.copy(r.pos);
       r.mesh.group.quaternion.copy(r.quat);
-      r.tag.sprite.visible = true;
+      r.tag.sprite.visible = this.mode !== 'dead';
       r.tag.sprite.position.copy(r.pos);
       r.tag.sprite.position.y += 8.6;
       const d = dist([r.pos.x, r.pos.y, r.pos.z], this.pos);
       r.tag.update(r.hp / Math.max(1, r.maxHp), d);
+      if (this.mode === 'dead') r.tag.sprite.visible = false;
       const remoteSpec = planeOf(r.plane);
       const lastSample = r.samples[r.samples.length - 1];
       const remoteThrottle = clamp((lastSample?.s ?? remoteSpec.speed * 0.7) / remoteSpec.speed, 0, 1);
@@ -2732,17 +2738,51 @@ export class Game {
       cam.fov += (clamp(targetFov, 58, 90) - cam.fov) * (1 - Math.exp(-dt * 2.5));
       cam.updateProjectionMatrix();
     } else if (this.mode === 'dead') {
-      const t = performance.now() * 0.00016;
-      const radius = 42;
-      cam.position.set(
-        this.deathPos[0] + Math.cos(t) * radius,
-        this.deathPos[1] + 22 + Math.sin(t * 0.7) * 6,
-        this.deathPos[2] + Math.sin(t) * radius,
-      );
-      cam.up.set(0, 1, 0);
-      cam.lookAt(this.deathPos[0], this.deathPos[1] + 4, this.deathPos[2]);
-      cam.fov += (58 - cam.fov) * (1 - Math.exp(-dt * 2));
-      cam.updateProjectionMatrix();
+      const target = this.spectateId ? this.remotes.get(this.spectateId) : null;
+      if (target && target.alive) {
+        // Cinematic chase of the aircraft that shot us down: a slow,
+        // level orbit behind its current heading, with a hard cut on the
+        // first frame instead of a long camera fly-across.
+        const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(target.quat);
+        const flat = new THREE.Vector3(fwd.x, 0, fwd.z);
+        if (flat.lengthSq() < 0.001) flat.set(0, 0, -1);
+        flat.normalize();
+        const side = new THREE.Vector3(-flat.z, 0, flat.x);
+        const tv = this.remoteVelocity(target);
+        const t = performance.now() * 0.00016;
+        const desired = target.pos
+          .clone()
+          .addScaledVector(flat, -(27 + Math.sin(t * 0.7) * 3))
+          .addScaledVector(side, Math.sin(t * 1.1) * 7)
+          .add(new THREE.Vector3(tv[0] / 7, tv[1] / 7, tv[2] / 7))
+          .add(new THREE.Vector3(0, 5.5 + Math.sin(t * 0.9) * 1.2, 0));
+        desired.y = Math.max(desired.y, terrainHeightAt(desired.x, desired.z) + 6);
+        if (this.camPos.distanceTo(desired) > 90) this.camPos.copy(desired);
+        else this.camPos.lerp(desired, 1 - Math.exp(-dt * 5.2));
+        cam.position.copy(this.camPos);
+        cam.up.set(0, 1, 0);
+        const lookAt = target.pos.clone().addScaledVector(fwd, 9).add(new THREE.Vector3(0, 1.2, 0));
+        this.camLook.lerp(lookAt, 1 - Math.exp(-dt * 5));
+        cam.lookAt(this.camLook);
+        cam.fov += (52 - cam.fov) * (1 - Math.exp(-dt * 2));
+        cam.updateProjectionMatrix();
+      } else {
+        if (this.spectateId) {
+          this.spectateId = '';
+          this.ui.setSpectate(null);
+        }
+        const t = performance.now() * 0.00016;
+        const radius = 42;
+        cam.position.set(
+          this.deathPos[0] + Math.cos(t) * radius,
+          this.deathPos[1] + 22 + Math.sin(t * 0.7) * 6,
+          this.deathPos[2] + Math.sin(t) * radius,
+        );
+        cam.up.set(0, 1, 0);
+        cam.lookAt(this.deathPos[0], this.deathPos[1] + 4, this.deathPos[2]);
+        cam.fov += (58 - cam.fov) * (1 - Math.exp(-dt * 2));
+        cam.updateProjectionMatrix();
+      }
       if (this.shake > 0.001) {
         this.shakePhase += dt * 28;
         cam.position.x += Math.sin(this.shakePhase) * this.shake * 0.3;
@@ -3822,7 +3862,7 @@ export class Game {
         closure: dot(sub(this.vel, tv), to),
       };
     }
-    this.ui.setHealthWarn(hpTarget / Math.max(1, this.maxHp));
+    this.ui.setHealthWarn(this.mode === 'playing' ? hpTarget / Math.max(1, this.maxHp) : 1);
     this.ui.updateFlight({
       speed: this.speed,
       throttle: this.throttle,

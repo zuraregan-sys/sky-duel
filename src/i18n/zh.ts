@@ -247,6 +247,9 @@ export const zh: Dict = {
   'stat.agi': '机动',
   'stat.gun': '火力',
   'stat.hull': '机体',
+  'reticle.lead': '提前量',
+  'reticle.fire': '开火',
+  'reticle.guns': '机炮',
   'common.free': '免费',
   'common.unknownError': '未知错误',
 

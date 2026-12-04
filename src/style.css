@@ -176,8 +176,8 @@ kbd {
 
 .brand-kicker {
   font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.5em;
+  font-size: 11px;
+  letter-spacing: 0.42em;
   color: var(--cyan-dim);
   margin-bottom: 6px;
 }
@@ -205,8 +205,8 @@ kbd {
 .brand-sub {
   margin: 10px 0 0;
   font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.38em;
+  font-size: 11px;
+  letter-spacing: 0.32em;
   color: rgba(200, 232, 250, 0.65);
 }
 
@@ -233,7 +233,7 @@ kbd {
 
 .field span {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.32em;
   color: var(--cyan-dim);
 }
@@ -276,7 +276,7 @@ kbd {
 
 .menu-stats span {
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.2em;
   color: rgba(180, 215, 235, 0.6);
 }
@@ -303,14 +303,14 @@ kbd {
 }
 
 .controls span {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 
 .foot {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.22em;
   color: rgba(160, 200, 220, 0.5);
 }
@@ -374,7 +374,7 @@ kbd {
 
 .hangar-wallet span {
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.24em;
   color: var(--cyan-dim);
 }
@@ -436,7 +436,7 @@ kbd {
 
 .stage-kicker {
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.28em;
   color: rgba(94, 224, 255, 0.62);
 }
@@ -451,17 +451,17 @@ kbd {
 .stage-labels em {
   font-style: normal;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10.5px;
   letter-spacing: 0.16em;
   color: rgba(190, 220, 238, 0.62);
 }
 
 .stage-labels p {
   margin: 6px 0 0;
-  max-width: 30ch;
-  font-size: 12px;
+  max-width: 34ch;
+  font-size: 13px;
   line-height: 1.35;
-  color: rgba(175, 208, 228, 0.62);
+  color: rgba(190, 218, 236, 0.72);
 }
 
 .stage-hint {
@@ -470,7 +470,7 @@ kbd {
   left: 18px;
   right: 18px;
   font-family: var(--mono);
-  font-size: 7.5px;
+  font-size: 9.5px;
   letter-spacing: 0.18em;
   color: rgba(150, 195, 215, 0.45);
   pointer-events: none;
@@ -533,7 +533,7 @@ kbd {
   display: flex;
   justify-content: space-between;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.18em;
   color: rgba(200, 228, 245, 0.55);
 }
@@ -588,9 +588,9 @@ kbd {
   justify-content: space-between;
   align-items: center;
   font-family: var(--mono);
-  font-size: 8px;
-  letter-spacing: 0.16em;
-  color: rgba(180, 210, 228, 0.5);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: rgba(190, 218, 236, 0.62);
   margin-top: -4px;
 }
 
@@ -599,20 +599,20 @@ kbd {
   color: var(--cyan);
   border: 1px solid rgba(94, 224, 255, 0.3);
   padding: 1px 4px;
-  font-size: 7.5px;
+  font-size: 9px;
 }
 
 .card-tag {
   margin: -4px 0 2px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.3;
-  color: rgba(175, 208, 228, 0.62);
-  min-height: 32px;
+  color: rgba(185, 214, 232, 0.7);
+  min-height: 34px;
 }
 
 .card-guns {
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.12em;
   color: rgba(94, 224, 255, 0.62);
   border-left: 2px solid rgba(94, 224, 255, 0.35);
@@ -628,12 +628,12 @@ kbd {
 
 .statline {
   display: grid;
-  grid-template-columns: 32px 1fr 58px;
+  grid-template-columns: 42px 1fr 64px;
   align-items: center;
   gap: 8px;
   font-family: var(--mono);
-  font-size: 9px;
-  color: rgba(190, 220, 238, 0.6);
+  font-size: 10.5px;
+  color: rgba(200, 224, 240, 0.7);
 }
 
 .statline .mini {
@@ -729,7 +729,7 @@ kbd {
   position: absolute;
   top: 18px;
   left: 18px;
-  width: 282px;
+  width: 302px;
   padding: 11px 14px 12px;
   clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
 }
@@ -757,7 +757,7 @@ kbd {
 .pilot-row .lvl {
   margin-left: auto;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.1em;
   color: var(--cyan);
   border: 1px solid rgba(94, 224, 255, 0.3);
@@ -791,7 +791,7 @@ kbd {
 
 .xp-row span {
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: 10px;
   color: rgba(190, 222, 240, 0.62);
   white-space: nowrap;
 }
@@ -805,7 +805,7 @@ kbd {
 }
 
 .credit-row span {
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.2em;
   color: rgba(170, 205, 225, 0.5);
 }
@@ -823,7 +823,7 @@ kbd {
   flex-direction: column;
   align-items: flex-end;
   gap: 10px;
-  max-width: 340px;
+  max-width: 380px;
 }
 
 .top-stats {
@@ -843,7 +843,7 @@ kbd {
 
 .top-stats span {
   font-family: var(--mono);
-  font-size: 7.5px;
+  font-size: 10px;
   letter-spacing: 0.18em;
   color: rgba(170, 205, 225, 0.55);
 }
@@ -923,18 +923,28 @@ kbd {
 .kf-sys {
   color: var(--red);
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.15em;
 }
 
 .hud-left {
   position: absolute;
   left: 18px;
-  bottom: 150px;
+  bottom: 96px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: 205px;
+  gap: 7px;
+  width: 232px;
+}
+
+.hud-left-extra {
+  position: absolute;
+  left: 258px;
+  bottom: 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 232px;
 }
 
 .speedo {
@@ -960,7 +970,7 @@ kbd {
 
 .speed span {
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.14em;
   color: rgba(170, 205, 225, 0.56);
 }
@@ -973,7 +983,7 @@ kbd {
   display: flex;
   justify-content: space-between;
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.16em;
   color: rgba(170, 205, 225, 0.56);
 }
@@ -1006,14 +1016,14 @@ kbd {
   gap: 5px;
   margin-top: 5px;
   font-family: var(--mono);
-  font-size: 7.5px;
+  font-size: 9.5px;
   color: rgba(170, 205, 225, 0.45);
 }
 
 .thr-keys kbd {
-  height: 16px;
-  min-width: 16px;
-  font-size: 8px;
+  height: 17px;
+  min-width: 17px;
+  font-size: 9px;
 }
 
 .alt {
@@ -1023,12 +1033,12 @@ kbd {
   gap: 6px;
   border-left: 2px solid rgba(94, 224, 255, 0.28);
   width: fit-content;
-  min-width: 120px;
+  min-width: 140px;
 }
 
 .alt span {
   font-family: var(--mono);
-  font-size: 7.5px;
+  font-size: 10px;
   letter-spacing: 0.16em;
   color: rgba(170, 205, 225, 0.55);
 }
@@ -1043,7 +1053,7 @@ kbd {
 .alt em {
   font-style: normal;
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 9px;
   color: rgba(170, 205, 225, 0.5);
 }
 
@@ -1057,7 +1067,7 @@ kbd {
 }
 
 .systems {
-  width: 205px;
+  width: 100%;
   padding: 8px 12px 9px;
   border-left: 2px solid rgba(255, 209, 102, 0.25);
 }
@@ -1067,14 +1077,14 @@ kbd {
   justify-content: space-between;
   align-items: baseline;
   font-family: var(--mono);
-  font-size: 7.5px;
+  font-size: 10px;
   letter-spacing: 0.16em;
   color: rgba(170, 205, 225, 0.55);
   margin-bottom: 5px;
 }
 
 .sys-head b {
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.12em;
   color: var(--green);
@@ -1095,13 +1105,14 @@ kbd {
   gap: 8px;
   margin-top: 4px;
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.1em;
   color: rgba(180, 210, 230, 0.55);
 }
 
 .sys-row span {
-  width: 30px;
+  min-width: 48px;
+  white-space: nowrap;
 }
 
 .sys-row .segs {
@@ -1197,11 +1208,11 @@ kbd {
 
 .airframe-meta {
   margin-top: -4px;
-  padding: 2px 5px;
+  padding: 2px 6px;
   width: fit-content;
   background: rgba(3, 10, 15, 0.42);
   font-family: var(--mono);
-  font-size: 7.5px;
+  font-size: 9.5px;
   letter-spacing: 0.11em;
   text-transform: uppercase;
   color: var(--hud-accent, var(--cyan));
@@ -1209,7 +1220,7 @@ kbd {
 }
 
 .hud-data {
-  width: 205px;
+  width: 100%;
   padding: 8px 12px;
   background: linear-gradient(180deg, rgba(4, 14, 20, 0.86), rgba(3, 9, 14, 0.72));
   border-left: 2px solid var(--hud-accent, rgba(94, 224, 255, 0.4));
@@ -1220,13 +1231,13 @@ kbd {
 
 .data-row {
   display: grid;
-  grid-template-columns: 50px 1fr auto;
+  grid-template-columns: 70px 1fr auto;
   align-items: baseline;
   gap: 6px;
   font-family: var(--mono);
-  font-size: 7.5px;
-  letter-spacing: 0.12em;
-  color: rgba(170, 205, 225, 0.48);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: rgba(170, 205, 225, 0.6);
 }
 
 .data-row span {
@@ -1235,15 +1246,15 @@ kbd {
 
 .data-row b {
   justify-self: end;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--hud-accent, var(--cyan));
 }
 
 .data-row em {
   font-style: normal;
-  font-size: 7px;
-  color: rgba(170, 205, 225, 0.42);
+  font-size: 9px;
+  color: rgba(170, 205, 225, 0.55);
 }
 
 .data-row b.down,
@@ -1269,7 +1280,7 @@ kbd {
 }
 
 .target-panel {
-  width: 205px;
+  width: 100%;
   padding: 8px 12px 9px;
   border-left: 2px solid var(--hud-accent, var(--cyan));
   background: linear-gradient(135deg, rgba(8, 24, 33, 0.82), rgba(3, 10, 15, 0.72));
@@ -1281,9 +1292,9 @@ kbd {
   align-items: baseline;
   gap: 6px;
   font-family: var(--mono);
-  font-size: 7.5px;
-  letter-spacing: 0.12em;
-  color: rgba(170, 205, 225, 0.5);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: rgba(170, 205, 225, 0.62);
 }
 
 .target-head {
@@ -1293,12 +1304,12 @@ kbd {
 
 .target-head b {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 12px;
   color: #eaf9ff;
 }
 
 .target-row b {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--hud-accent, var(--cyan));
 }
 
@@ -1309,12 +1320,12 @@ kbd {
 .target-row em {
   margin-left: auto;
   font-style: normal;
-  font-size: 7px;
-  color: rgba(170, 205, 225, 0.42);
+  font-size: 8.5px;
+  color: rgba(170, 205, 225, 0.55);
 }
 
 .missile-panel {
-  width: 205px;
+  width: 100%;
   padding: 8px 12px 9px;
   border-left: 2px solid var(--hud-accent, var(--cyan));
   background: linear-gradient(135deg, rgba(8, 24, 33, 0.86), rgba(3, 10, 15, 0.76));
@@ -1325,7 +1336,7 @@ kbd {
   justify-content: space-between;
   align-items: baseline;
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.14em;
   color: var(--hud-accent, var(--cyan));
 }
@@ -1357,9 +1368,9 @@ kbd {
 
 .msl-status {
   font-family: var(--mono);
-  font-size: 7.5px;
-  letter-spacing: 0.1em;
-  color: rgba(180, 215, 235, 0.6);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  color: rgba(180, 215, 235, 0.68);
 }
 
 .msl-status.ready {
@@ -1398,7 +1409,7 @@ kbd {
 }
 
 .hull {
-  width: 330px;
+  width: 352px;
   padding: 9px 13px 11px;
   border-bottom: 2px solid rgba(99, 245, 192, 0.4);
 }
@@ -1408,7 +1419,7 @@ kbd {
   justify-content: space-between;
   align-items: baseline;
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.18em;
   color: rgba(170, 205, 225, 0.6);
 }
@@ -1442,7 +1453,7 @@ kbd {
 }
 
 .ammo {
-  width: 190px;
+  width: 208px;
   padding: 9px 12px 10px;
   border-bottom: 2px solid rgba(255, 209, 102, 0.35);
 }
@@ -1452,7 +1463,7 @@ kbd {
   justify-content: space-between;
   align-items: baseline;
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.18em;
   color: rgba(170, 205, 225, 0.6);
 }
@@ -1483,7 +1494,7 @@ kbd {
 
 .reload {
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 9.5px;
   letter-spacing: 0.16em;
   color: var(--amber);
   margin-top: 4px;
@@ -1524,7 +1535,7 @@ kbd {
   border-radius: 8px;
   background: rgba(3, 10, 15, 0.68);
   font-family: var(--mono);
-  font-size: 6.5px;
+  font-size: 8.5px;
   letter-spacing: 0.14em;
   white-space: nowrap;
   color: rgba(150, 235, 255, 0.72);
@@ -1726,7 +1737,7 @@ kbd {
 
 .death-kicker {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.5em;
   color: rgba(255, 120, 120, 0.7);
 }
@@ -1743,7 +1754,7 @@ kbd {
 .death-by {
   margin: 0;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.25em;
   color: rgba(220, 235, 245, 0.55);
 }
@@ -1755,7 +1766,7 @@ kbd {
 .death-detail {
   margin-top: 7px;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10.5px;
   letter-spacing: 0.26em;
   color: var(--amber);
 }
@@ -1797,7 +1808,7 @@ kbd {
 .score-summary {
   margin: -10px 0 0;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10.5px;
   letter-spacing: 0.18em;
   color: rgba(160, 205, 228, 0.62);
 }
@@ -1826,7 +1837,7 @@ kbd {
 
 .pause-kicker {
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 9.5px;
   letter-spacing: 0.3em;
   color: var(--cyan-dim);
 }
@@ -1867,7 +1878,7 @@ kbd {
 .pause-note {
   margin-top: 4px;
   font-family: var(--mono);
-  font-size: 7.5px;
+  font-size: 9.5px;
   line-height: 1.4;
   letter-spacing: 0.12em;
   color: rgba(255, 150, 130, 0.55);
@@ -1900,9 +1911,9 @@ kbd {
 }
 
 .score-row.head {
-  font-size: 8.5px;
-  letter-spacing: 0.2em;
-  color: rgba(150, 190, 215, 0.5);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: rgba(150, 190, 215, 0.6);
 }
 
 .score-row.me {
@@ -1913,7 +1924,7 @@ kbd {
 
 .score-row em {
   font-style: normal;
-  font-size: 7px;
+  font-size: 9px;
   letter-spacing: 0.1em;
   color: var(--amber);
   border: 1px solid rgba(255, 209, 102, 0.35);
@@ -1943,7 +1954,7 @@ kbd {
 .connect-card p {
   margin: 0;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10.5px;
   letter-spacing: 0.18em;
   color: rgba(170, 205, 225, 0.5);
 }
@@ -2005,7 +2016,7 @@ kbd {
 
 .toast span {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10.5px;
   letter-spacing: 0.08em;
   color: rgba(200, 230, 245, 0.7);
 }
@@ -2033,16 +2044,16 @@ kbd {
     gap: 8px;
   }
   .hull {
-    width: 240px;
+    width: 280px;
   }
   .ammo {
-    width: 140px;
+    width: 168px;
   }
   .minimap-wrap {
     display: none;
   }
   .hud-topleft {
-    width: 230px;
+    width: 252px;
   }
 }
 
@@ -2052,11 +2063,21 @@ kbd {
     gap: 10px;
   }
   .hud-left {
-    bottom: 128px;
-    width: 160px;
+    bottom: 96px;
+    width: 190px;
+  }
+  .hud-left-extra {
+    left: 214px;
+    bottom: 96px;
+    width: 190px;
+  }
+  .data-row {
+    grid-template-columns: 56px 1fr auto;
+    gap: 4px;
+    font-size: 9.5px;
   }
   .speed b {
-    font-size: 28px;
+    font-size: 30px;
   }
   .hud-topright .killfeed {
     display: none;
@@ -2083,7 +2104,7 @@ html.touch-ui .touch-hint {
   margin: 14px auto 0;
   max-width: 520px;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10.5px;
   letter-spacing: 0.14em;
   line-height: 1.7;
   color: rgba(170, 205, 225, 0.6);
@@ -2261,19 +2282,25 @@ html.touch-ui .mobile-controls {
 }
 
 html.touch-ui .hud-left {
-  transform: scale(0.78);
+  transform: scale(0.82);
   transform-origin: top left;
   left: max(6px, env(safe-area-inset-left));
+  bottom: 132px;
+}
+
+html.touch-ui .hud-left-extra {
+  position: static;
+  width: auto;
 }
 
 html.touch-ui .hud-topleft {
-  transform: scale(0.78);
+  transform: scale(0.84);
   transform-origin: top left;
   left: max(6px, env(safe-area-inset-left));
 }
 
 html.touch-ui .hud-topright {
-  transform: scale(0.8);
+  transform: scale(0.86);
   transform-origin: top right;
   right: max(6px, env(safe-area-inset-right));
 }
@@ -2287,16 +2314,18 @@ html.touch-ui .minimap-wrap {
 }
 
 html.touch-ui .missile-panel {
+  position: fixed;
   left: 50%;
-  top: 84px;
+  top: 88px;
   bottom: auto;
-  transform: translateX(-50%) scale(0.82);
+  width: 232px;
+  transform: translateX(-50%) scale(0.9);
   transform-origin: top center;
 }
 
 html.touch-ui .hud-bottom {
   bottom: max(8px, env(safe-area-inset-bottom));
-  width: min(42vw, 430px);
+  width: min(48vw, 470px);
   gap: 6px;
 }
 
@@ -2308,12 +2337,13 @@ html.touch-ui .ammo {
 
 html.touch-ui .hull-head,
 html.touch-ui .ammo-head {
-  font-size: 7px;
+  font-size: 9px;
+  letter-spacing: 0.1em;
 }
 
 html.touch-ui .hull-head b,
 html.touch-ui .ammo-head b {
-  font-size: 14px;
+  font-size: 16px;
 }
 
 .rotate-device {
@@ -2366,7 +2396,17 @@ html.touch-ui .ammo-head b {
     transform-origin: bottom right;
   }
   html.touch-ui .hud-bottom {
-    width: min(38vw, 360px);
+    width: min(44vw, 400px);
+  }
+  html.touch-ui .hud-left {
+    transform: scale(0.64);
+    bottom: 52px;
+  }
+  html.touch-ui .hud-topleft {
+    transform: scale(0.68);
+  }
+  html.touch-ui .hud-topright {
+    transform: scale(0.72);
   }
 }
 
@@ -2407,16 +2447,16 @@ html.touch-ui #scene {
   border: 1px solid rgba(94, 224, 255, 0.18);
   background: rgba(5, 16, 23, 0.36);
   font-family: var(--mono);
-  font-size: 8px;
-  letter-spacing: 0.16em;
-  color: rgba(170, 205, 225, 0.55);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: rgba(170, 205, 225, 0.62);
   pointer-events: none;
 }
 
 .weather-tag b {
-  font-size: 9px;
+  font-size: 10.5px;
   color: var(--cyan);
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
 }
 
 .weather-tag.cloudy b {

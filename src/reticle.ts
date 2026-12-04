@@ -1,3 +1,5 @@
+import { t as tr } from './i18n';
+
 export interface Point2 {
   x: number;
   y: number;
@@ -132,7 +134,7 @@ export class Reticle {
       c.stroke();
 
       // Name + range
-      c.font = '600 10px JetBrains Mono, monospace';
+      c.font = '600 12px JetBrains Mono, monospace';
       c.textAlign = 'center';
       c.fillStyle = color;
       c.globalAlpha = 0.95;
@@ -182,10 +184,10 @@ export class Reticle {
       c.arc(ls.x, ls.y, 7.5, 0, Math.PI * 2);
       c.stroke();
       c.fillRect(ls.x - 1.5, ls.y - 1.5, 3, 3);
-      c.font = '600 8px JetBrains Mono, monospace';
+      c.font = '600 10.5px JetBrains Mono, monospace';
       c.textAlign = 'center';
       c.fillStyle = color;
-      c.fillText('LEAD', ls.x, Math.max(12, ls.y - 13));
+      c.fillText(tr('reticle.lead'), ls.x, Math.max(14, ls.y - 15));
       if (leadOff) edgeArrow(ls, lead, color);
 
       if (t?.aligned) {
@@ -195,8 +197,8 @@ export class Reticle {
         c.arc(ls.x, ls.y, r, 0, Math.PI * 2);
         c.stroke();
         c.fillStyle = '#63f5c0';
-        c.font = '700 9px JetBrains Mono, monospace';
-        c.fillText('FIRE', ls.x, ls.y + 24);
+        c.font = '700 11px JetBrains Mono, monospace';
+        c.fillText(tr('reticle.fire'), ls.x, ls.y + 26);
       }
       c.restore();
     }
@@ -229,10 +231,10 @@ export class Reticle {
     c.beginPath();
     c.arc(gun.x, gun.y, 2, 0, Math.PI * 2);
     c.fill();
-    c.font = '600 8px JetBrains Mono, monospace';
+    c.font = '600 10.5px JetBrains Mono, monospace';
     c.textAlign = 'center';
     c.globalAlpha = 0.7;
-    c.fillText('GUNS', gun.x, gun.y + 34);
+    c.fillText(tr('reticle.guns'), gun.x, gun.y + 36);
     c.restore();
 
     // Hit flash at the gun reticle

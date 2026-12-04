@@ -266,6 +266,9 @@ export const en = {
   'stat.agi': 'AGI',
   'stat.gun': 'GUN',
   'stat.hull': 'HULL',
+  'reticle.lead': 'LEAD',
+  'reticle.fire': 'FIRE',
+  'reticle.guns': 'GUNS',
   'common.free': 'free',
   'common.unknownError': 'Unknown error',
 

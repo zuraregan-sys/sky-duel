@@ -122,9 +122,9 @@ export const ru: Dict = {
   'death.redeployIn': 'ВЫЛЕТ ЧЕРЕЗ',
   'death.redeployNow': 'ВЫЛЕТЕТЬ',
   'death.hangar': 'АНГАР',
-  'death.theSea': 'МОРЕ',
-  'death.theHangar': 'АНГАР',
-  'death.theTerrain': 'ЗЕМЛЯ',
+  'death.theSea': 'МОРЯ',
+  'death.theHangar': 'АНГАРА',
+  'death.theTerrain': 'ЗЕМЛИ',
 
   'score.title': 'ТАБЛИЦА',
   'score.summary': 'ИГРОКИ {players} · БОТЫ {bots}',
@@ -247,6 +247,9 @@ export const ru: Dict = {
   'stat.agi': 'МАН',
   'stat.gun': 'ВООР',
   'stat.hull': 'КОРП',
+  'reticle.lead': 'УПРЕЖД.',
+  'reticle.fire': 'ОГОНЬ',
+  'reticle.guns': 'ПУШКИ',
   'common.free': 'бесплатно',
   'common.unknownError': 'Неизвестная ошибка',
 

@@ -122,9 +122,9 @@ export const de: Dict = {
   'death.redeployIn': 'NEUSTART IN',
   'death.redeployNow': 'JETZT STARTEN',
   'death.hangar': 'HANGAR',
-  'death.theSea': 'DAS MEER',
-  'death.theHangar': 'DER HANGAR',
-  'death.theTerrain': 'DER BODEN',
+  'death.theSea': 'DEM MEER',
+  'death.theHangar': 'DEM HANGAR',
+  'death.theTerrain': 'DEM BODEN',
 
   'score.title': 'RANGLISTE',
   'score.summary': 'SPIELER {players} · BOTS {bots}',
@@ -247,6 +247,9 @@ export const de: Dict = {
   'stat.agi': 'WEND',
   'stat.gun': 'BEW',
   'stat.hull': 'ZELLE',
+  'reticle.lead': 'VORHALT',
+  'reticle.fire': 'FEUER',
+  'reticle.guns': 'KANONEN',
   'common.free': 'gratis',
   'common.unknownError': 'Unbekannter Fehler',
 

@@ -247,6 +247,9 @@ export const fr: Dict = {
   'stat.agi': 'AGI',
   'stat.gun': 'ARM',
   'stat.hull': 'COQ',
+  'reticle.lead': 'AVANCE',
+  'reticle.fire': 'TIR',
+  'reticle.guns': 'CANONS',
   'common.free': 'gratuit',
   'common.unknownError': 'Erreur inconnue',
 

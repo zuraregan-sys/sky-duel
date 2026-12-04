@@ -247,6 +247,9 @@ export const ja: Dict = {
   'stat.agi': '旋回',
   'stat.gun': '火力',
   'stat.hull': '機体',
+  'reticle.lead': '偏差',
+  'reticle.fire': '射撃',
+  'reticle.guns': '機関砲',
   'common.free': '無料',
   'common.unknownError': '不明なエラー',
 

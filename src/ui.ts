@@ -324,6 +324,8 @@ export class UI {
       <div class="sys-row" data-el="sys-wing"><span data-i18n="hud.wing">WING</span><div class="segs"><i></i><i></i><i></i></div></div>
       <div class="sys-row" data-el="sys-tail"><span data-i18n="hud.tail">TAIL</span><div class="segs"><i></i><i></i><i></i></div></div>
     </div>
+  </div>
+  <div class="hud-left-extra" data-el="hud-left-extra">
     <div class="hud-data panel" data-el="hud-data">
       <div class="data-row basic"><span data-i18n="hud.vs">V/S</span><b data-el="hud-vsi">0</b><em>M/S</em></div>
       <div class="data-row basic"><span data-i18n="hud.aoa">AOA</span><b data-el="hud-aoa">0</b><em>°</em></div>
@@ -931,7 +933,7 @@ export class UI {
       ctx.stroke();
     }
     ctx.fillStyle = 'rgba(94,224,255,0.5)';
-    ctx.font = '600 8px JetBrains Mono, monospace';
+    ctx.font = '600 9.5px JetBrains Mono, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const labels: Array<[string, number, number]> = [
@@ -982,7 +984,7 @@ export class UI {
         ctx.stroke();
         if (selected) {
           ctx.fillStyle = above ? 'rgba(170,247,255,0.95)' : 'rgba(255,205,140,0.95)';
-          ctx.font = '600 7px JetBrains Mono, monospace';
+          ctx.font = '600 9px JetBrains Mono, monospace';
           ctx.textAlign = 'left';
           ctx.fillText(`${above ? '+' : '-'}${Math.round(Math.abs(alt) / 10) * 10}m`, px + 6, tip + (above ? -2 : 2));
         }

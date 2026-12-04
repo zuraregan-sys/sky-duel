@@ -1,7 +1,48 @@
 import * as THREE from 'three';
-import { LANDMARKS } from '../../shared/terrain';
+import { LANDMARKS, coastlineRadius, landHeightAt, type Landmass } from '../../shared/terrain';
 import type { WeatherKind } from '../../shared/protocol';
 import { makeSkyEnvironment } from './environment';
+
+interface TreeSpec {
+  x: number;
+  y: number;
+  z: number;
+  h: number;
+  r: number;
+  conifer: boolean;
+  tint: THREE.Color;
+}
+
+function hash2(x: number, y: number): number {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
+
+function valueNoise(x: number, y: number): number {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const xf = x - xi;
+  const yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const a = hash2(xi, yi);
+  const b = hash2(xi + 1, yi);
+  const c = hash2(xi, yi + 1);
+  const d = hash2(xi + 1, yi + 1);
+  return a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v;
+}
+
+function fbm2(x: number, y: number): number {
+  let n = 0;
+  let amp = 0.55;
+  let f = 1;
+  for (let i = 0; i < 3; i++) {
+    n += valueNoise(x * f, y * f) * amp;
+    f *= 2.03;
+    amp *= 0.5;
+  }
+  return n;
+}
 
 function makeSky(): THREE.Mesh {
   const geo = new THREE.SphereGeometry(11000, 32, 20);
@@ -269,6 +310,7 @@ export class World {
   private weatherTarget = 0;
   private rain!: THREE.LineSegments;
   private rainMat!: THREE.LineBasicMaterial;
+  private shoreMat!: THREE.ShaderMaterial;
   private rainDrops: Array<{ x: number; y: number; z: number; len: number; speed: number }> = [];
   private rainPositions!: Float32Array;
   private bolts: Array<{ line: THREE.Line; life: number; max: number }> = [];
@@ -530,61 +572,312 @@ export class World {
   }
 
   private buildIslands() {
-    const sand = new THREE.Color('#e2d0a4');
-    const green = new THREE.Color('#6f9159');
-    const rock = new THREE.Color('#7d827c');
-    const snow = new THREE.Color('#e8eef2');
-    for (const land of LANDMARKS) {
-      const geo = new THREE.ConeGeometry(land.radius, land.height, 48, 14, false);
-      geo.translate(0, land.height / 2, 0);
-      const pos = geo.getAttribute('position') as THREE.BufferAttribute;
-      const colors = new Float32Array(pos.count * 3);
-      const c = new THREE.Color();
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i);
-        const y = pos.getY(i);
-        const z = pos.getZ(i);
-        const ang = Math.atan2(z, x);
-        const t = Math.min(1, Math.max(0, y / land.height));
-        const noise =
-          1 +
-          (Math.sin(ang * 5 + land.x * 0.013) * 0.05 +
-            Math.sin(ang * 9 + land.z * 0.017) * 0.025) *
-            (1 - t * 0.55);
-        pos.setX(i, x * noise);
-        pos.setZ(i, z * noise);
-        pos.setY(i, y + Math.sin(ang * 7 + t * 11 + land.z * 0.01) * land.height * 0.018 * (1 - t));
-        if (land.kind === 'island') {
-          if (t < 0.14) c.copy(sand);
-          else if (t < 0.72) c.copy(green);
-          else c.copy(rock);
-        } else {
-          if (t < 0.2) c.copy(green);
-          else if (t < 0.64) c.copy(rock);
-          else c.copy(snow);
+    this.shoreMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }
-        const shade = 0.86 + Math.sin(ang * 3 + t * 8) * 0.07;
-        colors[i * 3] = c.r * shade;
-        colors[i * 3 + 1] = c.g * shade;
-        colors[i * 3 + 2] = c.b * shade;
-      }
-      pos.needsUpdate = true;
-      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      geo.computeVertexNormals();
-      const mat = new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.92,
-        metalness: 0.02,
-        emissive: 0x151b18,
-        emissiveIntensity: 0.35,
-        side: THREE.DoubleSide,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.position.set(land.x, -0.8, land.z);
-      this.scene.add(mesh);
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        varying vec2 vUv;
+        void main() {
+          float r = vUv.y;
+          float ang = vUv.x * 6.2831853;
+          vec3 shallow = vec3(0.32, 0.76, 0.73);
+          vec3 deep = vec3(0.07, 0.34, 0.41);
+          vec3 col = mix(shallow, deep, smoothstep(0.0, 0.85, r));
+          float surf = sin(r * 36.0 - uTime * 0.9 + sin(ang * 9.0 + uTime * 0.25) * 3.0) * 0.5 + 0.5;
+          float foam = smoothstep(0.55, 0.95, surf) * smoothstep(1.0, 0.2, r);
+          col = mix(col, vec3(0.88, 0.96, 0.96), foam * 0.8);
+          float alpha = (1.0 - smoothstep(0.05, 0.9, r)) * 0.58 + foam * 0.25;
+          gl_FragColor = vec4(col, min(alpha, 0.82));
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+
+    const forest: TreeSpec[] = [];
+    const rocks: TreeSpec[] = [];
+    for (const land of LANDMARKS) {
+      this.buildLandMesh(land);
+      this.buildShoreRing(land);
+      this.collectTrees(land, forest);
+      this.collectRocks(land, rocks);
     }
+    this.buildForest(forest);
+    this.buildRocks(rocks);
+  }
+
+  /** Polar terrain mesh sampled from the same height field used for collisions. */
+  private buildLandMesh(land: Landmass) {
+    const SEG = 128;
+    const RINGS = 30;
+    const positions: number[] = [];
+    const indices: number[] = [];
+    positions.push(0, landHeightAt(land, land.x, land.z), 0);
+    for (let j = 1; j <= RINGS + 1; j++) {
+      const skirt = j > RINGS;
+      const f = skirt ? 1.12 : j / RINGS;
+      for (let a = 0; a < SEG; a++) {
+        const ang = (a / SEG) * Math.PI * 2;
+        const rr = coastlineRadius(land, ang) * f;
+        const lx = Math.cos(ang) * rr;
+        const lz = Math.sin(ang) * rr;
+        const y = skirt ? -14 : landHeightAt(land, land.x + lx, land.z + lz);
+        positions.push(lx, y, lz);
+      }
+    }
+    const start = (j: number) => 1 + (j - 1) * SEG;
+    for (let a = 0; a < SEG; a++) {
+      const an = (a + 1) % SEG;
+      indices.push(0, start(1) + an, start(1) + a);
+    }
+    for (let j = 1; j <= RINGS; j++) {
+      const inner = start(j);
+      const outer = start(j + 1);
+      for (let a = 0; a < SEG; a++) {
+        const an = (a + 1) % SEG;
+        indices.push(inner + a, outer + an, outer + a);
+        indices.push(inner + a, inner + an, outer + an);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const pos = geo.getAttribute('position');
+    const nrm = geo.getAttribute('normal');
+    const colors = new Float32Array(pos.count * 3);
+    const palette = {
+      sand: new THREE.Color('#e2cfa0'),
+      wetSand: new THREE.Color('#c8b487'),
+      underwater: new THREE.Color('#2b5755'),
+      grass: new THREE.Color('#6d9355'),
+      darkGrass: new THREE.Color('#4a6d3e'),
+      rock: new THREE.Color('#7c766a'),
+      darkRock: new THREE.Color('#57534c'),
+      snow: new THREE.Color('#eef4f7'),
+    };
+    const c = new THREE.Color();
+    const deepGrass = new THREE.Color();
+    const deepRock = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const ny = nrm.getY(i);
+      const wx = pos.getX(i) + land.x;
+      const wz = pos.getZ(i) + land.z;
+      const patch = fbm2(wx * 0.009, wz * 0.009);
+      const detail = fbm2(wx * 0.022 + 17, wz * 0.022 + 31);
+      const snowLine = land.height * (0.46 + patch * 0.14);
+      deepGrass.copy(palette.grass).lerp(palette.darkGrass, patch * 0.75);
+      deepRock.copy(palette.rock).lerp(palette.darkRock, detail * 0.8);
+      if (y < -0.4) c.copy(palette.underwater);
+      else if (y < 3.2) c.copy(palette.wetSand);
+      else if (y < 7) c.copy(palette.sand).lerp(deepGrass, (y - 3.2) / 3.8);
+      else if (land.kind === 'mountain') {
+        if (y > snowLine && ny > 0.3) c.copy(palette.snow);
+        else if (ny < 0.56) c.copy(deepRock);
+        else if (y > land.height * 0.3) c.copy(deepRock);
+        else c.copy(deepGrass);
+      } else if (ny < 0.56 || y > land.height * 0.74) {
+        c.copy(deepRock);
+      } else {
+        c.copy(deepGrass);
+      }
+      const shade = 0.92 + detail * 0.12;
+      colors[i * 3] = c.r * shade;
+      colors[i * 3 + 1] = c.g * shade;
+      colors[i * 3 + 2] = c.b * shade;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    const mesh = new THREE.Mesh(
+      geo,
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.96,
+        metalness: 0.02,
+        side: THREE.DoubleSide,
+      }),
+    );
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.position.set(land.x, 0, land.z);
+    this.scene.add(mesh);
+  }
+
+  /** Turquoise shallows and animated surf around the irregular coastline. */
+  private buildShoreRing(land: Landmass) {
+    const SEG = 96;
+    const fractions = [0.91, 1.0, 1.12, 1.32];
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    for (let j = 0; j < fractions.length; j++) {
+      const v = j / (fractions.length - 1);
+      for (let a = 0; a < SEG; a++) {
+        const ang = (a / SEG) * Math.PI * 2;
+        const rr = coastlineRadius(land, ang) * fractions[j];
+        positions.push(Math.cos(ang) * rr, 0.12, Math.sin(ang) * rr);
+        uvs.push(a / SEG, v);
+      }
+    }
+    for (let j = 0; j < fractions.length - 1; j++) {
+      const inner = j * SEG;
+      const outer = (j + 1) * SEG;
+      for (let a = 0; a < SEG; a++) {
+        const an = (a + 1) % SEG;
+        indices.push(inner + a, outer + an, outer + a);
+        indices.push(inner + a, inner + an, outer + an);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    const mesh = new THREE.Mesh(geo, this.shoreMat);
+    mesh.position.set(land.x, 0, land.z);
+    mesh.renderOrder = 1;
+    this.scene.add(mesh);
+  }
+
+  /** Scatter deterministic low-poly trees on the gentle green slopes. */
+  private collectTrees(land: Landmass, out: TreeSpec[]) {
+    const mountain = land.kind === 'mountain';
+    const limit = mountain ? 110 : 230;
+    let seed =
+      ((land.x * 73856093) ^ (land.z * 19349663) ^ Math.round(land.radius * 83492791)) >>> 0;
+    const rnd = () => {
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let t = seed;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    let placed = 0;
+    for (let i = 0; i < limit * 6 && placed < limit; i++) {
+      const ang = rnd() * Math.PI * 2;
+      const rad = Math.sqrt(rnd()) * 0.86 * coastlineRadius(land, ang);
+      const x = land.x + Math.cos(ang) * rad;
+      const z = land.z + Math.sin(ang) * rad;
+      const y = landHeightAt(land, x, z);
+      if (y < 5 || y > (mountain ? land.height * 0.5 : land.height * 0.62)) continue;
+      const sx = landHeightAt(land, x + 3, z) - y;
+      const sz = landHeightAt(land, x, z + 3) - y;
+      if (Math.abs(sx) + Math.abs(sz) > 5.5) continue;
+      // Groves rather than an even sprinkle.
+      if (fbm2(x * 0.02 + 5, z * 0.02 + 9) < 0.33) continue;
+      const conifer = mountain ? rnd() < 0.85 : rnd() < 0.45;
+      out.push({
+        x,
+        y,
+        z,
+        h: mountain ? 8 + rnd() * 7 : 6 + rnd() * 7,
+        r: 2.2 + rnd() * 2.8,
+        conifer,
+        tint: new THREE.Color(
+          conifer ? (rnd() < 0.5 ? '#2f5637' : '#3b6540') : rnd() < 0.5 ? '#4c7a41' : '#5d8d4b',
+        ),
+      });
+      placed++;
+    }
+  }
+
+  /** Exposed rock and boulders on steep slopes and high ground. */
+  private collectRocks(land: Landmass, out: TreeSpec[]) {
+    const mountain = land.kind === 'mountain';
+    const limit = mountain ? 80 : 24;
+    let seed = ((land.z * 83492791) ^ (land.x * 19349663) ^ 0x9e3779b9) >>> 0;
+    const rnd = () => {
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let t = seed;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    let placed = 0;
+    for (let i = 0; i < limit * 10 && placed < limit; i++) {
+      const ang = rnd() * Math.PI * 2;
+      const rad = Math.sqrt(rnd()) * 0.88 * coastlineRadius(land, ang);
+      const x = land.x + Math.cos(ang) * rad;
+      const z = land.z + Math.sin(ang) * rad;
+      const y = landHeightAt(land, x, z);
+      if (y < 12) continue;
+      const sx = landHeightAt(land, x + 4, z) - y;
+      const sz = landHeightAt(land, x, z + 4) - y;
+      const steep = Math.abs(sx) + Math.abs(sz);
+      if (steep < (mountain ? 4 : 2.6) && y < land.height * 0.6) continue;
+      const r = 1.4 + rnd() * (mountain ? 5.5 : 3.2);
+      const tint = new THREE.Color(rnd() < 0.5 ? '#77726a' : rnd() < 0.5 ? '#5d5952' : '#8a857b');
+      out.push({ x, y, z, r, h: r * 0.75, conifer: false, tint });
+      placed++;
+    }
+  }
+
+  private buildRocks(rocks: TreeSpec[]) {
+    if (!rocks.length) return;
+    const geo = new THREE.DodecahedronGeometry(1, 0);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.98, metalness: 0.02, flatShading: true });
+    const mesh = new THREE.InstancedMesh(geo, mat, rocks.length);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < rocks.length; i++) {
+      const r = rocks[i];
+      dummy.position.set(r.x, r.y + r.h * 0.3, r.z);
+      dummy.scale.set(r.r, r.h, r.r * (0.75 + (i % 5) * 0.08));
+      dummy.rotation.set((i % 7) * 0.13, (i % 11) * 0.23, (i % 3) * 0.17);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      mesh.setColorAt(i, r.tint);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+  }
+
+  private buildForest(trees: TreeSpec[]) {    const conifers = trees.filter((t) => t.conifer);
+    const broadleaf = trees.filter((t) => !t.conifer);
+    const dummy = new THREE.Object3D();
+    const make = (
+      list: TreeSpec[],
+      geo: THREE.BufferGeometry,
+      place: (t: TreeSpec) => { y: number; sx: number; sy: number; sz: number },
+    ) => {
+      if (!list.length) return;
+      const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
+      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        const s = place(t);
+        dummy.position.set(t.x, s.y, t.z);
+        dummy.scale.set(s.sx, s.sy, s.sz);
+        dummy.rotation.set(0, (t.x + t.z) * 0.7, 0);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        mesh.setColorAt(i, t.tint);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+    };
+
+    const coneGeo = new THREE.ConeGeometry(1, 1, 6, 1);
+    coneGeo.translate(0, 0.5, 0);
+    make(conifers, coneGeo, (t) => ({ y: t.y - 0.3, sx: t.r, sy: t.h, sz: t.r }));
+
+    const leafGeo = new THREE.IcosahedronGeometry(1, 0);
+    make(broadleaf, leafGeo, (t) => ({ y: t.y + t.h * 0.5, sx: t.r * 1.2, sy: t.h * 0.55, sz: t.r * 1.2 }));
   }
 
   /**
@@ -912,6 +1205,7 @@ export class World {
     this.sun.position.set(focus.x + 700, focus.y + 900, focus.z + 420);
     this.sunTarget.updateMatrixWorld();
     this.waterMat.uniforms.uTime.value = this.time;
+    if (this.shoreMat) this.shoreMat.uniforms.uTime.value = this.time;
     this.updateWeather(dt);
   }
 

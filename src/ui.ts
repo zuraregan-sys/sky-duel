@@ -1,5 +1,6 @@
 import { PLANES, PLANE_BY_ID, type PlaneSpec } from '../shared/planes';
 import { levelInfo, MAX_LEVEL } from '../shared/progression';
+import { LANDMARKS, coastlineRadius } from '../shared/terrain';
 import type { Profile, RosterEntry, WeatherKind } from '../shared/protocol';
 import { HangarPreview } from './scene/hangar';
 import { applyTranslations, formatNumber, getLang, isLang, LANGUAGES, setLang, t, type Lang } from './i18n';
@@ -926,6 +927,29 @@ export class UI {
     ctx.clip();
     ctx.fillStyle = 'rgba(5, 16, 24, 0.62)';
     ctx.fillRect(0, 0, w, h);
+
+    // Island silhouettes under the contacts.
+    for (const land of LANDMARKS) {
+      const dx = (land.x - pos[0]) * scale;
+      const dz = (land.z - pos[2]) * scale;
+      const r = land.radius * scale;
+      if (Math.hypot(dx, dz) - r > w / 2) continue;
+      ctx.beginPath();
+      for (let i = 0; i <= 24; i++) {
+        const ang = (i / 24) * Math.PI * 2;
+        const rr = coastlineRadius(land, ang) * scale;
+        const x = cx + dx + Math.cos(ang) * rr;
+        const y = cy + dz + Math.sin(ang) * rr;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = land.kind === 'mountain' ? 'rgba(150, 162, 156, 0.26)' : 'rgba(84, 146, 92, 0.3)';
+      ctx.fill();
+      ctx.strokeStyle = land.kind === 'mountain' ? 'rgba(196, 210, 205, 0.38)' : 'rgba(126, 216, 156, 0.4)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
 
     // rings + cross
     ctx.strokeStyle = 'rgba(94,224,255,0.12)';

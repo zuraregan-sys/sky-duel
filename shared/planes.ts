@@ -2,7 +2,7 @@ export type PlaneKind = 'prop' | 'jet';
 export type WingStyle = 'straight' | 'elliptical' | 'gull' | 'swept' | 'delta';
 export type TailStyle = 'single' | 'twin';
 export type DecalStyle = 'stripes' | 'raf' | 'hinomaru' | 'star' | 'usaf' | 'none';
-export type GunSample = 'light' | 'medium' | 'heavy' | 'vulcan';
+export type GunSample = 'fifty' | 'light' | 'medium' | 'heavy' | 'vulcan';
 
 export interface PlaneModel {
   kind: PlaneKind;
@@ -90,7 +90,7 @@ export const PLANES: PlaneSpec[] = [
     missileLabel: '',
     guns: 6,
     gunLabel: '6 x .50 CAL',
-    weapon: { sample: 'light', pitch: 1.08, gain: 0.62, lowpass: 11500, highpass: 900, body: 0.35, tracer: '#ffe6a3', flash: '#ffd36e' },
+    weapon: { sample: 'fifty', pitch: 1.04, gain: 0.66, lowpass: 12500, highpass: 950, body: 0.38, tracer: '#ffe6a3', flash: '#ffd36e' },
     bulletSpeed: 430,
     stall: 0.34,
     body: '#d9dee3',
@@ -174,7 +174,7 @@ export const PLANES: PlaneSpec[] = [
     missileLabel: '',
     guns: 6,
     gunLabel: '6 x .50 CAL',
-    weapon: { sample: 'light', pitch: 0.92, gain: 0.8, lowpass: 6900, highpass: 340, body: 0.82, tracer: '#ffcf78', flash: '#ffb452' },
+    weapon: { sample: 'fifty', pitch: 0.92, gain: 0.84, lowpass: 7200, highpass: 340, body: 0.84, tracer: '#ffcf78', flash: '#ffb452' },
     bulletSpeed: 460,
     stall: 0.32,
     body: '#2f4266',
@@ -202,7 +202,7 @@ export const PLANES: PlaneSpec[] = [
     missileLabel: '',
     guns: 6,
     gunLabel: '6 x .50 CAL',
-    weapon: { sample: 'light', pitch: 1.2, gain: 0.62, lowpass: 10500, highpass: 1300, body: 0.3, tracer: '#dff4ff', flash: '#c9e8ff' },
+    weapon: { sample: 'fifty', pitch: 1.22, gain: 0.66, lowpass: 11000, highpass: 1300, body: 0.3, tracer: '#dff4ff', flash: '#c9e8ff' },
     bulletSpeed: 480,
     stall: 0.31,
     body: '#cdd6dd',

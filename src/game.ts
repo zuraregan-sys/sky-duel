@@ -5,6 +5,8 @@ import { UI } from './ui';
 import { Net } from './net';
 import { Sound } from './audio';
 import { Reticle, type ReticleTarget } from './reticle';
+import { SparkField } from './scene/streaks';
+import { SmokeRibbons } from './scene/ribbons';
 import { PLANES, planeOf, type PlaneSpec, type WeaponProfile } from '../shared/planes';
 import { terrainHeightAt } from '../shared/terrain';
 import type { Profile, RosterEntry, ServerMsg, SnapshotEntry } from '../shared/protocol';
@@ -103,6 +105,7 @@ interface Wreck {
 
 /** A shot-down airframe that keeps burning and spiralling to the ground. */
 interface FallingWreck {
+  id: string;
   group: THREE.Group;
   vel: THREE.Vector3;
   spin: THREE.Vector3;
@@ -251,9 +254,35 @@ function puffTexture(fire: boolean, seed: number): THREE.Texture {
   ctx.fillStyle = core;
   ctx.fillRect(0, 0, size, size);
 
+  if (fire) {
+    // Licking tongues give the flame a hard, directional silhouette instead of
+    // the cotton-ball look of a single radial gradient.
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 16; i++) {
+      const ang = rnd() * Math.PI * 2;
+      const dist = size * (0.12 + rnd() * 0.24);
+      const rx = size * (0.04 + rnd() * 0.08);
+      const ry = size * (0.12 + rnd() * 0.22);
+      ctx.save();
+      ctx.translate(half + Math.cos(ang) * dist, half + Math.sin(ang) * dist);
+      ctx.rotate(ang);
+      const tg = ctx.createRadialGradient(0, 0, 0, 0, 0, ry);
+      tg.addColorStop(0, 'rgba(255,252,232,0.5)');
+      tg.addColorStop(0.38, 'rgba(255,216,126,0.26)');
+      tg.addColorStop(0.74, 'rgba(255,122,34,0.1)');
+      tg.addColorStop(1, 'rgba(220,58,8,0)');
+      ctx.fillStyle = tg;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
   // Erode the outer edge so the sprite reads as a wisp rather than a circle.
   ctx.globalCompositeOperation = 'destination-out';
-  const erodes = fire ? 6 : 22;
+  const erodes = fire ? 20 : 22;
   for (let i = 0; i < erodes; i++) {
     const ang = rnd() * Math.PI * 2;
     const dist = size * (0.27 + rnd() * 0.21);
@@ -272,6 +301,28 @@ function puffTexture(fire: boolean, seed: number): THREE.Texture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
+}
+
+/** Flat, jagged sheet-metal plate used for tumbling wreckage. */
+function shardGeometry(): THREE.BufferGeometry {
+  const v = [
+    -0.52, -0.3, 0.02,
+    0.18, -0.5, -0.03,
+    0.52, 0.06, 0.04,
+    -0.52, -0.3, 0.02,
+    0.52, 0.06, 0.04,
+    -0.08, 0.24, -0.05,
+    -0.08, 0.24, -0.05,
+    0.52, 0.06, 0.04,
+    0.24, 0.52, 0.03,
+    -0.08, 0.24, -0.05,
+    0.24, 0.52, 0.03,
+    -0.36, 0.44, -0.02,
+  ];
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function shockwaveTexture(): THREE.Texture {
@@ -378,6 +429,8 @@ export class Game {
   private speedLineCount = 0;
   private speedLinePrimed = false;
   private vaporTrails = new Map<string, VaporTrail>();
+  private sparks!: SparkField;
+  private ribbons!: SmokeRibbons;
   private crashAt = 0;
   private systems: Systems = emptySystems();
   private stallAmount = 0;
@@ -450,7 +503,7 @@ export class Game {
   private smokeTextures = [puffTexture(false, 5), puffTexture(false, 13), puffTexture(false, 21), puffTexture(false, 29)];
   private smokeTex = this.smokeTextures[0];
   private splashTex = radialTexture('rgba(255,255,255,0.95)', 'rgba(170,230,255,0.6)', 'rgba(120,200,235,0)');
-  private wreckGeo = new THREE.BoxGeometry(1, 1, 1);
+  private wreckGeo = shardGeometry();
   private wreckMats = new Map<string, THREE.MeshStandardMaterial>();
   private shockwaveTex = shockwaveTexture();
   private ringTex = (() => {
@@ -499,6 +552,12 @@ export class Game {
     const canvas = document.getElementById('scene') as HTMLCanvasElement;
     this.world = new World(canvas);
     this.initSpeedLines();
+    for (const tex of this.smokeTextures) {
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+    }
+    this.sparks = new SparkField(this.world.scene, this.touchMode ? 150 : 280);
+    this.ribbons = new SmokeRibbons(this.world.scene, this.smokeTex);
     this.ui = new UI(document.getElementById('ui')!);
     this.reticle = new Reticle(this.ui.reticleCanvas);
 
@@ -1725,37 +1784,36 @@ export class Game {
         v.lastTrail = now;
         const back = v.pos.clone().addScaledVector(v.dir, -3.2);
         const jitter = () => (Math.random() - 0.5) * 1.6;
-        const lift = 0.7 + Math.random() * 1.5;
         const slow = v.burn > 0 ? 1 : 1.2;
-        // Two-tone smoke: a cool shadow puff and a lit puff read against both
-        // a bright sky and a dark storm deck. It lingers like a real exhaust.
-        this.addParticle(
+        // One continuous ribbon instead of a string of billboard puffs, so the
+        // trail stays solid even when the missile moves hundreds of metres.
+        this.ribbons.emit(
+          `msl:${v.id}`,
           back,
-          new THREE.Vector3(jitter(), lift, jitter()),
-          (3.4 + Math.random() * 0.9) * slow,
-          v.burn > 0 ? 2.4 + Math.random() * 1.1 : 1.4,
-          v.burn > 0 ? 15 + Math.random() * 7 : 19 + Math.random() * 7,
-          this.smokeTex,
-          false,
-          0x8b9297,
-          v.burn > 0 ? 0.8 : 0.72,
-          true,
-          0.55,
+          v.dir,
+          (v.burn > 0 ? 3.2 : 2.5) * slow,
+          v.burn > 0 ? 0.78 : 0.64,
+          v.burn > 0 ? 2.0 : 1.7,
+          v.burn > 0 ? 0xc7ccd1 : 0xe2e6e8,
         );
-        if (Math.random() < 0.65) {
-          this.addParticle(
-            back.clone().add(new THREE.Vector3(0.9, 0.8, 0.9)),
-            new THREE.Vector3(jitter(), lift * 0.7, jitter()),
-            (2.6 + Math.random() * 0.8) * slow,
-            v.burn > 0 ? 1.6 + Math.random() * 0.8 : 1.0,
-            v.burn > 0 ? 11 + Math.random() * 5 : 14 + Math.random() * 5,
-            this.smokeTex,
-            false,
-            0xf4f7f9,
-            v.burn > 0 ? 0.7 : 0.66,
-            true,
-            0.6,
-          );
+        if (v.burn > 0) {
+          for (let i = 0; i < 3; i++) {
+            const sdir = v.dir
+              .clone()
+              .multiplyScalar(-1)
+              .add(new THREE.Vector3(jitter(), jitter(), jitter()))
+              .normalize();
+            this.sparks.spawn(
+              back,
+              sdir.multiplyScalar(70 + Math.random() * 80),
+              0.12 + Math.random() * 0.16,
+              0.05 + Math.random() * 0.06,
+              1.0 + Math.random() * 1.6,
+              0xffd998,
+              0.8,
+              6,
+            );
+          }
         }
         if (v.burn > 0) {
           // Bright motor plume right behind the nozzle.
@@ -2113,9 +2171,13 @@ export class Game {
     this.q = qRotateTowards(this.q, qLookDir(desired, 0), step);
     const fwd = qForward(this.q);
 
-    // G loading and turn-induced drag bleed energy.
+    // G loading and turn-induced drag bleed energy. A real airframe tops out
+    // near 9 g, so the raw turn rate is softly compressed instead of climbing
+    // to 20+.
     const omegaUsed = step / Math.max(dt, 1e-4);
-    this.gForce += (1 + (omegaUsed * this.speed) / 9.81 - this.gForce) * Math.min(1, dt * 4);
+    const rawG = 1 + (omegaUsed * this.speed) / 9.81;
+    const targetG = rawG <= 8 ? rawG : 8 + (1 - Math.exp(-(rawG - 8) * 2.2));
+    this.gForce += (Math.max(1, targetG) - this.gForce) * Math.min(1, dt * 4.2);
     const induced = 4.0 * Math.pow(omegaUsed / Math.max(0.35, spec.turn), 2);
 
     const turnVec = cross(prevForward, fwd);
@@ -2655,6 +2717,8 @@ export class Game {
   private updateMenu(dt: number) {
     this.menuT += dt;
     if (this.speedLines) this.speedLines.visible = false;
+    this.sparks.clear();
+    this.ribbons.clear();
     if (this.vaporTrails.size) {
       for (const trail of this.vaporTrails.values()) {
         this.world.scene.remove(trail.line);
@@ -2724,6 +2788,7 @@ export class Game {
         this.fireTex,
         true,
         i % 3 === 0 ? 0xffd36a : 0xff8a2e,
+        0.55,
       );
     }
     for (let i = 0; i < 16; i++) {
@@ -2742,22 +2807,39 @@ export class Game {
         light ? 0.3 : 0.5,
       );
     }
-    // Fast sparks / molten fragments.
-    for (let i = 0; i < 16; i++) {
+    // Fast sparks and molten shrapnel: velocity-stretched needles.
+    for (let i = 0; i < 30; i++) {
       const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.2, Math.random() - 0.5).normalize();
-      this.addParticle(
-        p.clone(),
-        dir.multiplyScalar(45 + Math.random() * 70),
-        0.25 + Math.random() * 0.35,
-        0.4 + Math.random() * 0.5,
-        1.4 + Math.random() * 1.6,
-        this.fireTex,
-        true,
-        0xffd27a,
+      const speed = (45 + Math.random() * 95) * Math.max(0.8, power);
+      this.sparks.spawn(
+        p,
+        dir.multiplyScalar(speed),
+        0.22 + Math.random() * 0.42,
+        0.06 + Math.random() * 0.14,
+        1.6 + Math.random() * 3.6,
+        i % 4 === 0 ? 0xfff6da : i % 3 === 0 ? 0xffd36a : 0xff9738,
+        0.9,
+        11,
       );
     }
-    // Expanding pressure ring, oriented to the camera by the sprite system.
+    // A handful of long, bright fragments that outrun the fireball.
+    for (let i = 0; i < 5; i++) {
+      const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.6, Math.random() - 0.5).normalize();
+      this.sparks.spawn(
+        p,
+        dir.multiplyScalar(110 + Math.random() * 90),
+        0.3 + Math.random() * 0.3,
+        0.09 + Math.random() * 0.07,
+        4.5 + Math.random() * 3.5,
+        0xffe9b5,
+        0.5,
+        6,
+      );
+    }
+    // Expanding pressure rings, oriented to the camera by the sprite system.
     this.addParticle(p.clone(), new THREE.Vector3(0, 0, 0), 0.3, 4, 28 * Math.max(0.7, power), this.shockwaveTex, true, 0xffd8a8, 0.3);
+    this.addParticle(p.clone(), new THREE.Vector3(0, 0, 0), 0.46, 3, 21 * Math.max(0.7, power), this.shockwaveTex, true, 0xffe6c4, 0.16);
+    this.addParticle(p.clone(), new THREE.Vector3(0, 0, 0), 0.62, 2, 15 * Math.max(0.7, power), this.shockwaveTex, true, 0xfff2da, 0.1);
     if (!secondary && power >= 0.7) {
       const now = performance.now();
       for (let i = 0; i < 2; i++) {
@@ -2853,7 +2935,13 @@ export class Game {
   private wreckMaterial(color: string) {
     let mat = this.wreckMats.get(color);
     if (!mat) {
-      mat = new THREE.MeshStandardMaterial({ color, roughness: 0.58, metalness: 0.35, flatShading: true });
+      mat = new THREE.MeshStandardMaterial({
+        color,
+        roughness: 0.58,
+        metalness: 0.35,
+        flatShading: true,
+        side: THREE.DoubleSide,
+      });
       this.wreckMats.set(color, mat);
     }
     return mat;
@@ -3019,6 +3107,7 @@ export class Game {
     const vel = new THREE.Vector3(dir[0], dir[1], dir[2]).multiplyScalar(Math.max(22, speed * 0.62));
 
     this.fallingWrecks.push({
+      id: Math.random().toString(36).slice(2),
       group,
       vel,
       spin: new THREE.Vector3(0.55 + Math.random() * 0.9, 0.35 + Math.random() * 0.7, 1.8 + Math.random() * 2.4),
@@ -3083,6 +3172,15 @@ export class Game {
           .applyQuaternion(w.group.quaternion)
           .add(w.group.position);
         const jitter = () => (Math.random() - 0.5) * 3;
+        this.ribbons.emit(
+          `wreck:${w.id}`,
+          nozzle,
+          w.vel.clone().normalize(),
+          5.6,
+          0.78,
+          2.1,
+          0x27292b,
+        );
         this.addParticle(
           nozzle,
           new THREE.Vector3(jitter(), 1.2 + Math.random() * 2.4, jitter()),
@@ -3092,7 +3190,7 @@ export class Game {
           this.smokeTex,
           false,
           0x252728,
-          0.58,
+          0.32,
           true,
           0.65,
         );
@@ -3163,6 +3261,23 @@ export class Game {
     mesh.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
     mesh.castShadow = true;
     this.world.scene.add(mesh);
+    for (let i = 0; i < 2; i++) {
+      const dir = new THREE.Vector3(
+        w.vel.x + (Math.random() - 0.5) * 30,
+        w.vel.y + (Math.random() - 0.5) * 30,
+        w.vel.z + (Math.random() - 0.5) * 30,
+      );
+      this.sparks.spawn(
+        mesh.position,
+        dir,
+        0.2 + Math.random() * 0.25,
+        0.07 + Math.random() * 0.08,
+        1.4 + Math.random() * 2.2,
+        0xffd9a0,
+        0.7,
+        8,
+      );
+    }
     this.wrecks.push({
       mesh,
       vel: new THREE.Vector3(
@@ -3205,10 +3320,21 @@ export class Game {
   }
 
   private hitSpark(pos: THREE.Vector3) {
-    for (let i = 0; i < 5; i++) {
-      const vel = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(16 + Math.random() * 26);
-      this.addParticle(pos.clone(), vel, 0.18 + Math.random() * 0.2, 1.2 + Math.random() * 1.4, 4 + Math.random() * 6, this.fireTex, true);
+    for (let i = 0; i < 7; i++) {
+      const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.25, Math.random() - 0.5).normalize();
+      const speed = 26 + Math.random() * 68;
+      this.sparks.spawn(
+        pos,
+        dir.multiplyScalar(speed),
+        0.14 + Math.random() * 0.22,
+        0.07 + Math.random() * 0.09,
+        1.0 + (speed / 90) * 2.4,
+        i % 3 === 0 ? 0xfff4d2 : 0xffc568,
+        1.1,
+        14,
+      );
     }
+    this.addParticle(pos.clone(), new THREE.Vector3(), 0.1, 1.5, 4.2, this.fireTex, true, 0xffd9a0, 0.75);
   }
 
   private onSystemsChanged(prev: Systems, next: Systems, pos: Vec3, q: Quat, planeId: string) {
@@ -3306,6 +3432,23 @@ export class Game {
       this.fireTex,
       true,
     );
+    for (let i = 0; i < 4; i++) {
+      const dir = new THREE.Vector3(
+        (Math.random() - 0.5) * 2,
+        Math.random() * 0.8,
+        (Math.random() - 0.5) * 2,
+      ).normalize();
+      this.sparks.spawn(
+        new THREE.Vector3(world[0], world[1], world[2]),
+        dir.multiplyScalar(35 + Math.random() * 55),
+        0.16 + Math.random() * 0.2,
+        0.06 + Math.random() * 0.08,
+        1.0 + Math.random() * 2.0,
+        i % 2 === 0 ? 0xfff1c8 : 0xffbf62,
+        0.9,
+        12,
+      );
+    }
   }
 
   private muzzleAt(pos: Vec3, colour = '#ffd070', size = 1) {
@@ -3476,20 +3619,15 @@ export class Game {
     const q = this.visualQ;
     const heavy = sys.engine >= 2;
     const origin = add(this.pos, qRotate(q, [0, 0.15, 2.9]));
-    const vel = new THREE.Vector3(
-      -this.vel[0] * 0.06 + (Math.random() - 0.5) * 2,
-      1.5 + Math.random() * 2,
-      -this.vel[2] * 0.06 + (Math.random() - 0.5) * 2,
-    );
-    this.addParticle(
+    const f = qForward(q);
+    this.ribbons.emit(
+      'dmg:me',
       new THREE.Vector3(origin[0], origin[1] - 0.12, origin[2]),
-      vel,
-      1.1 + Math.random() * 0.7,
-      1.0,
-      heavy ? 12 : 7,
-      this.smokeTex,
-      false,
-      heavy ? 0x1c1c1c : 0x4a4a4a,
+      new THREE.Vector3(f[0], f[1], f[2]),
+      heavy ? 3.4 : 2.2,
+      heavy ? 0.78 : 0.62,
+      heavy ? 2.1 : 1.7,
+      heavy ? 0x2c2e30 : 0x50545a,
     );
     if (sys.engine >= 2 && Math.random() < 0.55) {
       const firePos = add(this.pos, qRotate(q, [0, 0.1, 3.4]));
@@ -3509,19 +3647,19 @@ export class Game {
     if (r.systems.engine <= 0) return;
     const q: Quat = [r.quat.x, r.quat.y, r.quat.z, r.quat.w];
     const sys = r.systems;
+    const heavy = sys.engine >= 2;
     const p = add([r.pos.x, r.pos.y, r.pos.z], qRotate(q, [0, 0.15, 3.0]));
     const f = qForward(q);
-    this.addParticle(
+    this.ribbons.emit(
+      `dmg:${r.id}`,
       new THREE.Vector3(p[0], p[1], p[2]),
-      new THREE.Vector3(-f[0] * 4 + (Math.random() - 0.5) * 2, 1.4, -f[2] * 4 + (Math.random() - 0.5) * 2),
-      1.1,
-      1.0,
-      sys.engine >= 2 ? 10 : 6,
-      this.smokeTex,
-      false,
-      sys.engine >= 2 ? 0x202020 : 0x4c4c4c,
+      new THREE.Vector3(f[0], f[1], f[2]),
+      heavy ? 3.6 : 2.3,
+      heavy ? 0.8 : 0.58,
+      heavy ? 2.1 : 1.7,
+      heavy ? 0x2a2c2e : 0x51555a,
     );
-    if (sys.engine >= 2 && Math.random() < 0.4) {
+    if (heavy && Math.random() < 0.4) {
       this.addParticle(
         new THREE.Vector3(p[0], p[1], p[2]),
         new THREE.Vector3((Math.random() - 0.5) * 2, 1.2, (Math.random() - 0.5) * 2),
@@ -3677,6 +3815,8 @@ export class Game {
     this.updateMissiles(dt, now);
     this.updateBullets(dt);
     this.updateParticles(dt);
+    this.sparks.update(dt);
+    this.ribbons.update(dt, this.world.camera, now);
     this.updateWrecks(dt);
     this.updateFallingWrecks(dt, now);
     this.updateDebris(dt);
@@ -3734,6 +3874,9 @@ export class Game {
     }
 
     if (this.ui.state !== 'hangar') {
+      this.world.setGLoad(
+        this.mode === 'playing' && !this.paused ? clamp((this.gForce - 6.2) / 2.6, 0, 1) : 0,
+      );
       this.world.render();
     }
     requestAnimationFrame((t) => this.loop(t));

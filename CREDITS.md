@@ -13,6 +13,7 @@ normalised and filtered by the game at runtime.
 | `public/audio/explosion.mp3` | Short Explosion | animationIsaac | https://freesound.org/s/207322/ | CC0 |
 | `public/audio/impact.mp3` | HeavyBulletPing | wilhellboy | https://freesound.org/s/351371/ | CC0 |
 | `public/audio/reload.mp3` | An M60 machine gun being fully reloaded with the chain being replaced and top clamped shut // one take | serøutōnin//deprivəd | https://freesound.org/s/881369/ | CC0 |
+| `public/audio/gun-50cal.wav` | 50 CAL Machine Gun.wav | klangfabrik | https://freesound.org/s/249146/ | CC0 |
 | `public/audio/gun-light.mp3` | A .22LR Revolver being shot once | serøutōnin//deprivəd | https://freesound.org/s/881368/ | CC0 |
 | `public/audio/gun-medium.mp3` | An AK-47 being shot // has distinctive metallic kalashnikov-esque report | serøutōnin//deprivəd | https://freesound.org/s/855843/ | CC0 |
 | `public/audio/gun-heavy.mp3` | FPS Sniper Shot Alt | qubodup | https://freesound.org/s/816113/ | CC0 |

@@ -299,7 +299,7 @@ function airframe(spec: PlaneSpec): Airframe {
         tail: { span: 2.25, root: 1.45, tip: 0.55, sweep: 0.45, z: 3.7, y: 0.08 },
         fin: { height: 1.65, root: 1.75, tip: 0.55, sweep: 0.95, z: 3.55, y: 0.3 },
         canopy: { z: -1.2, sx: 0.8, sy: 0.64, sz: 2.0, framed: false },
-        prop: { radius: 1.28, blades: 4, z: -4.55 },
+        prop: { radius: 1.28, blades: 3, z: -4.66 },
       };
     case 'spitfire':
       return {
@@ -997,21 +997,21 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   const glows: THREE.Mesh[] = [];
   let prop: THREE.Object3D = new THREE.Group();
   if (cfg.prop) {
-    const spinner = add(new THREE.ConeGeometry(cfg.cowl ? 0.28 : 0.3, 0.85, 20), accentMat);
+    const spinner = add(new THREE.ConeGeometry(cfg.cowl ? 0.28 : 0.3, 0.72, 20), accentMat);
     spinner.rotation.x = -Math.PI / 2;
-    spinner.position.z = cfg.prop.z + 0.32;
+    spinner.position.z = cfg.prop.z + 0.3;
     const propGroup = new THREE.Group();
     const bladeShape = new THREE.Shape();
     bladeShape.moveTo(0, 0);
     bladeShape.quadraticCurveTo(0.17, 1.1, 0.075, 2.45);
     bladeShape.lineTo(-0.055, 2.45);
     bladeShape.quadraticCurveTo(-0.13, 1.1, 0, 0);
-    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.055, bevelEnabled: false, curveSegments: 8 });
+    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.045, bevelEnabled: false, curveSegments: 8 });
     bladeGeo.scale(1, cfg.prop.radius / 2.45, 1);
     for (let i = 0; i < cfg.prop.blades; i++) {
       const blade = new THREE.Mesh(bladeGeo, darkMat);
       blade.castShadow = false;
-      blade.rotation.y = 0.28;
+      blade.rotation.y = 0.16;
       blade.rotation.z = (i * Math.PI * 2) / cfg.prop.blades;
       propGroup.add(blade);
     }
@@ -1026,7 +1026,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     disc.position.z = -0.035;
     disc.castShadow = false;
     propGroup.add(disc);
-    propGroup.position.z = cfg.prop.z;
+    propGroup.position.z = cfg.prop.z - 0.1;
     g.add(propGroup);
     prop = propGroup;
   } else if (cfg.nozzles) {

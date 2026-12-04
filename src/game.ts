@@ -2273,7 +2273,7 @@ export class Game {
     }
 
     this.applyOwnTransform();
-    this.animateMesh(this.ownMesh, dt, this.throttle, now, this.gForce, this.stick, this.bank);
+    this.animateMesh(this.ownMesh, dt, this.throttle, now, this.gForce, this.stick, this.bank, this.speed);
     if (this.gForce > 3.4 && this.speed > 70 && now - this.lastVapor > 28) {
       this.lastVapor = now;
       this.emitVaporPair(this.pos, this.visualQ, this.myPlane, clamp((this.gForce - 3) / 6, 0, 1), 'me');
@@ -2509,7 +2509,7 @@ export class Game {
         const spanMs = Math.max(50, q2.t - q1.t);
         remoteG = clamp(1 + ((angle / (spanMs / 1000)) * q2.s) / 9.81, 1, 9);
       }
-      this.animateMesh(r.mesh, dt, remoteThrottle, performance.now(), remoteG);
+      this.animateMesh(r.mesh, dt, remoteThrottle, performance.now(), remoteG, 0, 0, lastSample?.s ?? 0);
       const nowVapor = performance.now();
       const vaporDist = dist([r.pos.x, r.pos.y, r.pos.z], this.pos);
       if (remoteG > 3.4 && (lastSample?.s ?? 0) > 70 && vaporDist < 950 && nowVapor - r.lastVapor > 36) {
@@ -2543,8 +2543,9 @@ export class Game {
     }
   }
 
-  private animateMesh(mesh: PlaneMesh | null, dt: number, throttle: number, now: number, gLoad = 1, stick = 0, bank = 0) {
+  private animateMesh(mesh: PlaneMesh | null, dt: number, throttle: number, now: number, gLoad = 1, stick = 0, bank = 0, speed = 0) {
     if (!mesh) return;
+    mesh.flutter(now, speed);
     const load = clamp((gLoad - 1) / 6, 0, 1.6);
     const flexY = load * 0.95 + clamp(stick, 0, 1) * 0.12 + Math.sin(now * 0.017) * 0.02 * load;
     const flexX = clamp(bank, -1.4, 1.4) * 0.3 * load;
@@ -3613,6 +3614,65 @@ export class Game {
     this.emitHoleSmoke(this.ownMesh, this.pos, this.visualQ, this.vel, 5);
   }
 
+  /** Secondary damage effects: coolant mist, embers and electrical arcs. */
+  private damageEffects(pos: Vec3, q: Quat, sys: Systems, planeId: string) {
+    const spec = planeOf(planeId);
+    const s = spec.model.scale;
+    const jet = spec.model.kind === 'jet';
+    const wingL = sys.wingL >= 2;
+    const wingR = sys.wingR >= 2;
+    if (wingL || wingR) {
+      const side = wingL && !wingR ? -1 : wingR && !wingL ? 1 : Math.random() < 0.5 ? -1 : 1;
+      const wp = add(pos, qRotate(q, [side * 2.55 * s, 0.05 * s, 0.35 * s]));
+      const p = new THREE.Vector3(wp[0], wp[1], wp[2]);
+      if (Math.random() < 0.72) {
+        this.addParticle(
+          p.clone(),
+          new THREE.Vector3((Math.random() - 0.5) * 1.8, 1.1 + Math.random() * 1.4, (Math.random() - 0.5) * 1.8),
+          0.85 + Math.random() * 0.5,
+          0.45,
+          3.2 + Math.random() * 2.0,
+          this.smokeTex,
+          false,
+          0xdbeef7,
+          0.34,
+        );
+      }
+      if ((sys.wingL >= 3 || sys.wingR >= 3) && Math.random() < 0.5) {
+        for (let i = 0; i < 5; i++) {
+          const dir = new THREE.Vector3(
+            (Math.random() - 0.5) * 2,
+            Math.random() * 1.2 - 0.2,
+            (Math.random() - 0.5) * 2,
+          ).normalize();
+          this.sparks.spawn(p, dir.multiplyScalar(38 + Math.random() * 75), 0.12 + Math.random() * 0.18, 0.05, 1.0 + Math.random() * 1.8, 0xfff2b0, 0.9, 10);
+        }
+      }
+    }
+    if (sys.engine >= 2) {
+      const ex = add(pos, qRotate(q, [0, 0.18 * s, (jet ? 2.85 : -2.4) * s]));
+      const ep = new THREE.Vector3(ex[0], ex[1], ex[2]);
+      for (let i = 0; i < 2; i++) {
+        const dir = new THREE.Vector3(
+          (Math.random() - 0.5) * 2,
+          (Math.random() - 0.5) * 1.4,
+          (Math.random() - 0.5) * 2,
+        ).normalize();
+        this.sparks.spawn(ep, dir.multiplyScalar(20 + Math.random() * 45), 0.2 + Math.random() * 0.3, 0.055, 1.0 + Math.random() * 1.6, i === 0 ? 0xffd27a : 0xff8a36, 1.0, 7);
+      }
+      if (sys.engine >= 3 && Math.random() < 0.45) {
+        for (let i = 0; i < 6; i++) {
+          const dir = new THREE.Vector3(
+            (Math.random() - 0.5) * 2,
+            (Math.random() - 0.5) * 2,
+            (Math.random() - 0.5) * 2,
+          ).normalize();
+          this.sparks.spawn(ep, dir.multiplyScalar(55 + Math.random() * 90), 0.10 + Math.random() * 0.14, 0.045, 0.8 + Math.random() * 1.4, 0xfffbe0, 0.8, 4);
+        }
+      }
+    }
+  }
+
   private emitOwnDamageSmoke() {
     const sys = this.systems;
     if (sys.engine <= 0) return;
@@ -3641,6 +3701,7 @@ export class Game {
         true,
       );
     }
+    this.damageEffects(this.pos, this.visualQ, sys, this.myPlane);
   }
 
   private remoteDamageSmoke(r: Remote) {
@@ -3670,6 +3731,7 @@ export class Game {
         true,
       );
     }
+    this.damageEffects([r.pos.x, r.pos.y, r.pos.z], q, sys, r.plane);
   }
 
   private updateParticles(dt: number) {

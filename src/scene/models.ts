@@ -29,6 +29,10 @@ export interface PlaneMesh {
   /** Hide a matching part and return a free-floating clone in world space. */
   detach(zone: HitZone): { mesh: THREE.Mesh; pos: THREE.Vector3 } | null;
   addHole(local: Vec3, zone: HitZone, size?: number): void;
+  /** Local-space impact dents applied by the vertex shader. */
+  dent(local: Vec3, strength: number): void;
+  /** Flutter loose panels in the slipstream. */
+  flutter(now: number, speed: number): void;
   applySystems(sys: Systems): void;
   resetDamage(): void;
 }
@@ -492,6 +496,83 @@ function starShape(outer: number, inner: number) {
   return s;
 }
 
+/* ------------------------------------------------------------------ battle damage */
+
+let holeTexCache: THREE.CanvasTexture | null = null;
+function holeTexture(): THREE.CanvasTexture {
+  if (holeTexCache) return holeTexCache;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+  // A faint sky tint in the middle reads as depth, not a black sticker.
+  g.addColorStop(0, 'rgba(52,74,86,0.92)');
+  g.addColorStop(0.45, 'rgba(14,20,24,0.98)');
+  g.addColorStop(0.82, 'rgba(5,8,11,1)');
+  g.addColorStop(1, 'rgba(5,8,11,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  // Torn metal highlights around the lip.
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 14; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = 48 + Math.random() * 10;
+    ctx.fillStyle = `rgba(150,160,168,${0.1 + Math.random() * 0.2})`;
+    ctx.beginPath();
+    ctx.arc(64 + Math.cos(a) * r, 64 + Math.sin(a) * r, 2 + Math.random() * 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  holeTexCache = tex;
+  return tex;
+}
+
+let oilTexCache: THREE.CanvasTexture | null = null;
+function oilTexture(): THREE.CanvasTexture {
+  if (oilTexCache) return oilTexCache;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 64, 256);
+  // Canvas bottom maps to v=0, the impact end of the streak.
+  const g = ctx.createLinearGradient(0, 256, 0, 0);
+  g.addColorStop(0, 'rgba(12,12,12,0.85)');
+  g.addColorStop(0.45, 'rgba(16,15,14,0.55)');
+  g.addColorStop(0.85, 'rgba(20,18,16,0.12)');
+  g.addColorStop(1, 'rgba(20,18,16,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 256);
+  ctx.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 26; i++) {
+    const x = Math.random() * 64;
+    const w = 1 + Math.random() * 5;
+    ctx.fillStyle = `rgba(0,0,0,${0.1 + Math.random() * 0.35})`;
+    ctx.fillRect(x, Math.random() * 200, w, 40 + Math.random() * 60);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  oilTexCache = tex;
+  return tex;
+}
+
+/** A punched, ragged hole silhouette instead of a perfect circle. */
+function jaggedDisc(radius: number, segments = 9): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * Math.PI * 2;
+    const r = radius * (0.6 + Math.random() * 0.45);
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
+  }
+  shape.closePath();
+  return new THREE.ShapeGeometry(shape);
+}
+
 /* ------------------------------------------------------------------ builder */
 
 let detailCache: THREE.CanvasTexture | null = null;
@@ -608,18 +689,31 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   // lifts the wingtips under positive G without changing collision or the
   // network pose. z is longitudinal, x is span in model space.
   const flex = { value: new THREE.Vector2(0, 0) };
+  const dents = [
+    { value: new THREE.Vector4(0, 0, 0, 0) },
+    { value: new THREE.Vector4(0, 0, 0, 0) },
+    { value: new THREE.Vector4(0, 0, 0, 0) },
+  ];
+  let dentSlot = 0;
   for (const mat of [bodyMat, wingMat, accentMat, darkMat, metalMat, glassMat, panelMat]) {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uFlex = flex;
+      shader.uniforms.uDentA = dents[0];
+      shader.uniforms.uDentB = dents[1];
+      shader.uniforms.uDentC = dents[2];
       shader.vertexShader =
-        'uniform vec2 uFlex;\n' +
+        'uniform vec2 uFlex;\nuniform vec4 uDentA;\nuniform vec4 uDentB;\nuniform vec4 uDentC;\n' +
         shader.vertexShader.replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
            float flexAlong = position.z * position.z;
            float flexSpan = position.x * position.x;
            transformed.x += uFlex.x * flexAlong * 0.012;
-           transformed.y += uFlex.y * (flexAlong * 0.013 + flexSpan * 0.018);`,
+           transformed.y += uFlex.y * (flexAlong * 0.013 + flexSpan * 0.018);
+           float dentA = 1.0 - smoothstep(0.0, 1.0, length(position - uDentA.xyz) * 1.35);
+           float dentB = 1.0 - smoothstep(0.0, 1.0, length(position - uDentB.xyz) * 1.35);
+           float dentC = 1.0 - smoothstep(0.0, 1.0, length(position - uDentC.xyz) * 1.35);
+           transformed += normal * (uDentA.w * dentA * dentA + uDentB.w * dentB * dentB + uDentC.w * dentC * dentC);`,
         );
       // Cheap Fresnel rim: separates dark airframes from sky, terrain and storms.
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -629,7 +723,7 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
          totalEmissiveRadiance += vec3(0.18, 0.28, 0.42) * rimFresnel;`,
       );
     };
-    mat.customProgramCacheKey = () => 'plane-flex-v3';
+    mat.customProgramCacheKey = () => 'plane-flex-v4';
   }
 
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D = g) => {
@@ -1140,9 +1234,39 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
   const holes = new THREE.Group();
   holes.name = 'holes';
   g.add(holes);
-  const holeMat = new THREE.MeshBasicMaterial({ color: 0x05080b, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
+  const holeMat = new THREE.MeshBasicMaterial({
+    map: holeTexture(),
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+  });
   const rimMat = new THREE.MeshBasicMaterial({ color: 0x6d757b, side: THREE.DoubleSide, depthWrite: false, transparent: true, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -2 });
-  const scorchMat = new THREE.MeshBasicMaterial({ color: 0x141617, side: THREE.DoubleSide, depthWrite: false, transparent: true, opacity: 0.4, polygonOffset: true, polygonOffsetFactor: -1 });
+  const scorchMat = new THREE.MeshBasicMaterial({ color: 0x141617, side: THREE.DoubleSide, depthWrite: false, transparent: true, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -1 });
+  const ribMat = new THREE.MeshBasicMaterial({
+    color: 0x9aa1a6,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.6,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const oilMat = new THREE.MeshBasicMaterial({
+    map: oilTexture(),
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.78,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+
+  const dent = (local: Vec3, strength: number) => {
+    const slot = dents[dentSlot++ % dents.length];
+    slot.value.set(local[0], local[1], local[2], Math.min(0.07, strength));
+  };
 
   const addHole = (local: Vec3, zone: HitZone, size = 0.11) => {
     if (holes.children.length >= 120) return;
@@ -1182,9 +1306,10 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     const normal = faceNormalW.clone().applyQuaternion(groupQ.clone().invert()).normalize();
     const p = surfaceLocal.clone().addScaledVector(normal, 0.018);
     if (holePoints.length < 36) holePoints.push([p.x, p.y, p.z]);
-    const radius = size * (0.7 + Math.random() * 0.45);
+    const radius = size * (0.9 + Math.random() * 0.5);
     const orient = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
     const spin = Math.random() * Math.PI * 2;
+    dent([p.x, p.y, p.z], 0.045 + radius * 0.22);
 
     const scorch = new THREE.Mesh(new THREE.CircleGeometry(radius * 1.55, 8), scorchMat);
     scorch.position.copy(p).addScaledVector(normal, 0.001);
@@ -1195,7 +1320,8 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     scorch.userData = meta;
     holes.add(scorch);
 
-    const hole = new THREE.Mesh(new THREE.CircleGeometry(radius, 7), holeMat);
+    // Ragged, punched-through hole with a faint depth tint.
+    const hole = new THREE.Mesh(jaggedDisc(radius), holeMat);
     hole.position.copy(p).addScaledVector(normal, 0.006);
     hole.quaternion.copy(orient);
     hole.rotateZ(spin);
@@ -1211,6 +1337,37 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     rim.renderOrder = 3;
     rim.userData = meta;
     holes.add(rim);
+
+    // Exposed structure across the larger holes.
+    if (radius > 0.11 && Math.random() < 0.65) {
+      for (let i = 0; i < 2; i++) {
+        const rib = new THREE.Mesh(new THREE.PlaneGeometry(radius * 1.8, radius * 0.14), ribMat);
+        rib.position.copy(p).addScaledVector(normal, 0.008);
+        rib.quaternion.copy(orient);
+        rib.rotateZ(spin + (i === 0 ? -0.5 : 0.55));
+        rib.renderOrder = 3;
+        rib.userData = meta;
+        holes.add(rib);
+      }
+    }
+
+    // Soot and oil stream aft along the local airflow (+Z).
+    if (zone !== 'pilot') {
+      const tangent = new THREE.Vector3(0, 0, 1).addScaledVector(normal, -normal.z);
+      if (tangent.lengthSq() < 0.05) tangent.set(0, 1, 0).addScaledVector(normal, -normal.y);
+      if (tangent.lengthSq() > 0.01) {
+        tangent.normalize();
+        const side = new THREE.Vector3().crossVectors(tangent, normal).normalize();
+        const basis = new THREE.Matrix4().makeBasis(side, tangent, normal);
+        const len = (zone === 'wing' ? 1.8 : 1.2) * (0.8 + Math.random() * 0.9);
+        const streak = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2.4, len), oilMat);
+        streak.position.copy(p).addScaledVector(normal, 0.012).addScaledVector(tangent, len * 0.5);
+        streak.quaternion.setFromRotationMatrix(basis);
+        streak.renderOrder = 2;
+        streak.userData = meta;
+        holes.add(streak);
+      }
+    }
   };
 
   const detach = (zone: HitZone) => {
@@ -1247,6 +1404,108 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
         c.visible = !((sys.wingL >= 3 && c.userData.side === 'L') || (sys.wingR >= 3 && c.userData.side === 'R'));
       } else if (zone === 'tail') {
         c.visible = sys.tail < 3;
+      }
+    }
+    const wingLBad = sys.wingL >= 2;
+    const wingRBad = sys.wingR >= 2;
+    const engineBad = sys.engine >= 2;
+    for (const d of danglers) {
+      const active =
+        d.zone === 'engine' ? engineBad : d.side === 'L' ? wingLBad : wingRBad;
+      if (active && d.target === 0) d.target = 1.05 + Math.random() * 0.35;
+      else if (!active) d.target = 0;
+    }
+  };
+
+  // ---------------------------------------------------------- loose panels
+  // Access panels that tear open at one hinge and flutter in the slipstream.
+  const danglers: Array<{
+    hinge: THREE.Group;
+    axis: 'x' | 'y' | 'z';
+    sign: number;
+    open: number;
+    target: number;
+    phase: number;
+    freq: number;
+    zone: HitZone;
+    side: 'L' | 'R';
+  }> = [];
+  const addDangler = (
+    hingePos: THREE.Vector3,
+    size: THREE.Vector3,
+    offset: THREE.Vector3,
+    axis: 'x' | 'y' | 'z',
+    sign: number,
+    zone: HitZone,
+    side: 'L' | 'R',
+    mat: THREE.Material,
+  ) => {
+    const hinge = new THREE.Group();
+    hinge.position.copy(hingePos);
+    hinge.visible = false;
+    g.add(hinge);
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), mat);
+    panel.position.copy(offset);
+    panel.castShadow = true;
+    hinge.add(panel);
+    danglers.push({
+      hinge,
+      axis,
+      sign,
+      open: 0,
+      target: 0,
+      phase: Math.random() * Math.PI * 2,
+      freq: 0.7 + Math.random() * 0.7,
+      zone,
+      side,
+    });
+  };
+  if (cfg.cowl) {
+    for (const side of [-1, 1]) {
+      addDangler(
+        new THREE.Vector3(side * (cfg.cowl.r + 0.02), 0.08, cfg.cowl.z - 0.32),
+        new THREE.Vector3(0.04, 0.34, 0.46),
+        new THREE.Vector3(0, 0, -0.23),
+        'y',
+        side,
+        'engine',
+        side < 0 ? 'L' : 'R',
+        darkMat,
+      );
+    }
+  }
+  for (const side of [-1, 1]) {
+    const x = cfg.wing.span * 0.55;
+    addDangler(
+      new THREE.Vector3(
+        side * x,
+        wingTopY(x) + 0.02,
+        cfg.wingPos.z + cfg.wing.sweep * (x / cfg.wing.span) + chordAt(x) * 0.42,
+      ),
+      new THREE.Vector3(0.55, 0.02, 0.5),
+      new THREE.Vector3(0, 0, 0.25),
+      'x',
+      1,
+      'wing',
+      side < 0 ? 'L' : 'R',
+      bodyMat,
+    );
+  }
+
+  const flutter = (now: number, speed: number) => {
+    const k = Math.min(1.35, Math.abs(speed) / 130);
+    for (const d of danglers) {
+      d.open += (d.target - d.open) * 0.045;
+      if (d.open < 0.01 && d.target === 0) {
+        d.hinge.visible = false;
+        continue;
+      }
+      d.hinge.visible = true;
+      const amp = (0.14 + 0.32 * k) * Math.min(1, d.open * 2.4);
+      const wob = Math.sin(now * 0.011 * d.freq + d.phase) * amp;
+      d.hinge.rotation[d.axis] = d.open * d.sign + wob * d.sign;
+      if (d.axis !== 'x') {
+        d.hinge.rotation.x = Math.sin(now * 0.017 * d.freq + d.phase * 2.1) * amp * 0.2;
       }
     }
   };
@@ -1301,6 +1560,13 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     flex.value.set(0, 0);
     applyFlex();
     for (const d of detachables) d.mesh.visible = true;
+    for (const d of dents) d.value.w = 0;
+    for (const d of danglers) {
+      d.open = 0;
+      d.target = 0;
+      d.hinge.visible = false;
+      d.hinge.rotation.set(0, 0, 0);
+    }
   };
 
   g.scale.setScalar(spec.model.scale);
@@ -1322,6 +1588,8 @@ export function createPlaneMesh(spec: PlaneSpec, accentOverride?: string): Plane
     detachables,
     detach,
     addHole,
+    dent,
+    flutter,
     applySystems,
     resetDamage,
   };

@@ -121,6 +121,10 @@ Sky, volumetric-style billboard clouds, islands and the animated sea are procedu
 
 The land layout is shared between renderer and server: islands have solid collision, and a large snow-capped mountain massif in the north-west provides terrain to fly around or hide behind. Each landmass is a single vertex-coloured mesh rather than stacked cones, which removes the old flickering/z-fighting at island seams. Ramming land destroys the aircraft; bots steer to climb over terrain. Explosions use layered, multi-lobed fire and smoke puffs with rotation, swirl and buoyancy, a broken shockwave, sparks, secondary blasts and tumbling airframe chunks. Jet exhausts use gradient-faded core/plume cones that start at the nozzle exit and follow throttle and afterburner without intersecting the airframe. The fuselage, wings and tail bow subtly under G-load, with attached nozzles, fins, decals and fire following the same bend.
 
+## Languages
+
+ACEWAKE ships with English, Spanish, French, German, Italian, Portuguese (Brazil), Russian, Japanese and Simplified Chinese. The first visit picks the language from the browser (`navigator.languages`) and falls back to English; the choice is stored in `localStorage` and can be changed from the selector in the menu or the hangar. Switching re-renders the menu, hangar cards and aircraft descriptions, HUD labels, scoreboard, pause/death screens, weather tag and all live toasts without a reload. The server sends stable notice and lock-reason keys, so gameplay messages are translated on the client rather than in the arena.
+
 ## Controls
 
 | Input | Action |

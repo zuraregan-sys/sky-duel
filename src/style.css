@@ -7,8 +7,8 @@
   --ink: #050d14;
   --panel: rgba(6, 17, 25, 0.55);
   --line: rgba(94, 224, 255, 0.2);
-  --mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', monospace;
-  --sans: 'Rajdhani', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', 'Yu Gothic', 'Hiragino Kaku Gothic ProN', 'Microsoft YaHei', monospace;
+  --sans: 'Rajdhani', 'Segoe UI', system-ui, 'Noto Sans JP', 'Yu Gothic', 'Hiragino Kaku Gothic ProN', 'Microsoft YaHei', 'Malgun Gothic', sans-serif;
 }
 
 * {
@@ -2460,4 +2460,62 @@ html.touch-ui .weather-tag {
   top: 6px;
   transform: translateX(-50%) scale(0.86);
   transform-origin: top center;
+}
+
+/* ------------------------------------------------------------- language */
+.lang-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  background: rgba(5, 16, 24, 0.5);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: rgba(170, 205, 225, 0.62);
+}
+
+.lang-select select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 2px 0;
+  max-width: 60%;
+  color: var(--cyan);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-align: right;
+  cursor: pointer;
+  outline: none;
+}
+
+.lang-select select option {
+  background: #071018;
+  color: #dff3ff;
+}
+
+.lang-select.mini {
+  padding: 4px 8px;
+  border-color: rgba(94, 224, 255, 0.14);
+}
+
+.lang-select.mini span {
+  display: none;
+}
+
+.lang-select.mini select {
+  font-size: 9px;
+}
+
+html.touch-ui .lang-select {
+  padding: 6px 8px;
+}
+
+html.touch-ui .menu-card .lang-select,
+html.touch-ui .hangar-wallet .lang-select {
+  order: 9;
 }

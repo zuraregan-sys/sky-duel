@@ -39,7 +39,7 @@ export type ServerMsg =
   | { t: 'roster'; players: RosterEntry[] }
   | SnapshotMsg
   | { t: 'shot'; id: string; p: Vec3; d: Vec3; s: number; n?: number }
-  | { t: 'lock'; target: string | null; pct: number; ready: boolean; ammo: number; reason?: string; lockTime?: number }
+  | { t: 'lock'; target: string | null; pct: number; ready: boolean; ammo: number; reason?: string; reasonKey?: string; lockTime?: number }
   | { t: 'warn'; from: string; pct: number; ready: boolean; lockTime: number; missile?: boolean }
   | { t: 'msl'; id: string; o: string; target: string; p: Vec3; d: Vec3; s: number; burn: number; seeker: boolean }
   | { t: 'mslend'; id: string; p: Vec3; hit: string | null; water?: boolean }
@@ -51,7 +51,7 @@ export type ServerMsg =
   | { t: 'you'; you: Profile }
   | { t: 'levelup'; level: number; unlocked: string[] }
   | { t: 'spawn'; p: Vec3; q: Quat; plane: string }
-  | { t: 'notice'; text: string }
+  | { t: 'notice'; text: string; key?: string; vars?: Record<string, string | number>; reasonKey?: string }
   | { t: 'buy'; ok: boolean; plane: string; error?: string }
   | { t: 'pong'; ts: number };
 

@@ -2,6 +2,7 @@ import { PLANES, PLANE_BY_ID, type PlaneSpec } from '../shared/planes';
 import { levelInfo, MAX_LEVEL } from '../shared/progression';
 import type { Profile, RosterEntry, WeatherKind } from '../shared/protocol';
 import { HangarPreview } from './scene/hangar';
+import { applyTranslations, formatNumber, getLang, isLang, LANGUAGES, setLang, t, type Lang } from './i18n';
 
 type ScreenName = 'menu' | 'hangar' | 'playing' | 'dead';
 
@@ -38,7 +39,7 @@ export interface FlightHud {
   lockReason: string;
 }
 
-const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
+const fmt = (n: number) => formatNumber(n);
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 function planeIcon(color: string, accent: string, prop: boolean) {
@@ -58,10 +59,10 @@ function planeIcon(color: string, accent: string, prop: boolean) {
 
 function statBars(spec: PlaneSpec) {
   const bars: Array<[string, number, string]> = [
-    ['SPD', (spec.speed - 140) / 65, `${spec.speed} m/s`],
-    ['AGI', (spec.turn - 1.4) / 0.3, spec.turn.toFixed(2)],
-    ['GUN', (spec.dmg * spec.fireRate) / 110, `${Number.isInteger(spec.fireRate) ? spec.fireRate : spec.fireRate.toFixed(1)} rps`],
-    ['HULL', (spec.hp - 80) / 65, `${spec.hp} hp`],
+    [t('stat.spd'), (spec.speed - 140) / 65, `${spec.speed} m/s`],
+    [t('stat.agi'), (spec.turn - 1.4) / 0.3, spec.turn.toFixed(2)],
+    [t('stat.gun'), (spec.dmg * spec.fireRate) / 110, `${Number.isInteger(spec.fireRate) ? spec.fireRate : spec.fireRate.toFixed(1)} rps`],
+    [t('stat.hull'), (spec.hp - 80) / 65, `${spec.hp} hp`],
   ];
   return bars
     .map(
@@ -106,6 +107,9 @@ export class UI {
   private touchMode = false;
   private resetArmed = false;
   private resetTimer: number | undefined;
+  private lastWeather: WeatherKind = 'clear';
+  private myId = '';
+  private showScoreVisible = false;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -113,6 +117,7 @@ export class UI {
     for (const node of this.root.querySelectorAll<HTMLElement>('[data-el]')) {
       this.el[node.dataset.el!] = node;
     }
+    applyTranslations(this.root);
     this.minimap = this.el['minimap'] as HTMLCanvasElement;
     this.mmCtx = this.minimap.getContext('2d')!;
     this.reticleCanvas = this.el['reticle'] as HTMLCanvasElement;
@@ -137,7 +142,7 @@ export class UI {
       if (btn.classList.contains('disabled')) return;
       if (!this.resetArmed) {
         this.resetArmed = true;
-        btn.textContent = 'CONFIRM RESET?';
+        btn.textContent = t('pause.confirmReset');
         btn.classList.add('danger');
         if (this.resetTimer) window.clearTimeout(this.resetTimer);
         this.resetTimer = window.setTimeout(() => this.disarmReset(), 4500);
@@ -167,8 +172,44 @@ export class UI {
       if ((e as KeyboardEvent).key === 'Enter') this.onPlay();
     });
     this.el['score-close'].addEventListener('click', () => this.onTouchScore());
+    const onLangChange = (e: Event) => {
+      const value = (e.target as HTMLSelectElement).value;
+      if (isLang(value)) this.changeLanguage(value);
+    };
+    this.el['lang-select'].addEventListener('change', onLangChange);
+    this.el['lang-select-hangar'].addEventListener('change', onLangChange);
     this.bindTouchControls();
     this.applyScreen();
+  }
+
+  private langOptions(): string {
+    const current = getLang();
+    return LANGUAGES.map(
+      (l) => `<option value="${l.id}"${l.id === current ? ' selected' : ''}>${l.label}</option>`,
+    ).join('');
+  }
+
+  private changeLanguage(lang: Lang) {
+    setLang(lang);
+    this.applyLanguage();
+  }
+
+  /** Re-render everything that is generated at runtime after a language switch. */
+  private applyLanguage() {
+    applyTranslations(this.root);
+    this.syncLangSelects();
+    if (this.profile) this.renderProfile(this.profile);
+    if (this.screen === 'hangar') this.renderHangar();
+    this.setWeather(this.lastWeather);
+    if (this.showScoreVisible) this.showScore(true, this.roster, this.myId);
+  }
+
+  private syncLangSelects() {
+    const lang = getLang();
+    for (const id of ['lang-select', 'lang-select-hangar']) {
+      const el = this.el[id] as HTMLSelectElement | undefined;
+      if (el) el.value = lang;
+    }
   }
 
   private template() {
@@ -176,65 +217,73 @@ export class UI {
 <div class="screen menu" id="menu">
   <div class="menu-inner">
     <div class="brand">
-      <div class="brand-kicker">AERIAL COMBAT PROTOCOL</div>
+      <div class="brand-kicker" data-i18n="menu.kicker">AERIAL COMBAT PROTOCOL</div>
       <h1>ACE<span>WAKE</span></h1>
-      <p class="brand-sub">FREE-FOR-ALL ARCADE DOGFIGHTING</p>
+      <p class="brand-sub" data-i18n="menu.sub">FREE-FOR-ALL ARCADE DOGFIGHTING</p>
     </div>
     <div class="menu-card">
       <label class="field">
-        <span>CALLSIGN</span>
-        <input data-el="name-input" id="name-input" maxlength="14" autocomplete="off" spellcheck="false" placeholder="PILOT" />
+        <span data-i18n="menu.callsign">CALLSIGN</span>
+        <input data-el="name-input" id="name-input" maxlength="14" autocomplete="off" spellcheck="false" data-i18n-placeholder="menu.callsignPlaceholder" placeholder="PILOT" />
       </label>
-      <button class="btn primary" data-el="play-btn" id="play-btn"><span>LAUNCH</span><kbd>ENTER</kbd></button>
-      <button class="btn ghost" data-el="hangar-btn" id="hangar-btn">HANGAR &amp; AIRCRAFT</button>
-      <button class="btn ghost" data-el="share-btn" id="share-btn">SHARE ACEWAKE</button>
+      <button class="btn primary" data-el="play-btn" id="play-btn"><span data-i18n="menu.launch">LAUNCH</span><kbd>ENTER</kbd></button>
+      <button class="btn ghost" data-el="hangar-btn" id="hangar-btn" data-i18n="menu.hangar">HANGAR &amp; AIRCRAFT</button>
+      <button class="btn ghost" data-el="share-btn" id="share-btn" data-i18n="menu.share">SHARE ACEWAKE</button>
+      <label class="lang-select">
+        <span data-i18n="menu.language">LANGUAGE</span>
+        <select data-el="lang-select" id="lang-select">${this.langOptions()}</select>
+      </label>
       <div class="menu-stats">
-        <div><span>LEVEL</span><b data-el="menu-level">1</b></div>
-        <div><span>CREDITS</span><b data-el="menu-money">$0</b></div>
-        <div><span>KILLS</span><b data-el="menu-kills">0</b></div>
-        <div><span>AIRCRAFT</span><b>8</b></div>
+        <div><span data-i18n="menu.level">LEVEL</span><b data-el="menu-level">1</b></div>
+        <div><span data-i18n="menu.credits">CREDITS</span><b data-el="menu-money">$0</b></div>
+        <div><span data-i18n="menu.kills">KILLS</span><b data-el="menu-kills">0</b></div>
+        <div><span data-i18n="menu.aircraft">AIRCRAFT</span><b>8</b></div>
       </div>
     </div>
     <div class="controls">
-      <div><kbd>MOUSE</kbd><span>aim &amp; fly</span></div>
-      <div><kbd>W</kbd><span>/</span><kbd>S</kbd><span>throttle</span></div>
-      <div><kbd>A</kbd><span>/</span><kbd>D</kbd><span>roll / dodge</span></div>
-      <div><kbd>LMB</kbd><span>cannons</span></div>
-      <div><kbd>F</kbd><span>missile</span></div>
-      <div><kbd>R</kbd><span>reload</span></div>
-      <div><kbd>TAB</kbd><span>scoreboard</span></div>
-      <div><kbd>H</kbd><span>hangar / forfeit</span></div>
-      <div><kbd>C</kbd><span>look back</span></div>
-      <div><kbd>ESC</kbd><span>pause</span></div>
+      <div><kbd>MOUSE</kbd><span data-i18n="controls.aim">aim &amp; fly</span></div>
+      <div><kbd>W</kbd><span>/</span><kbd>S</kbd><span data-i18n="controls.throttle">throttle</span></div>
+      <div><kbd>A</kbd><span>/</span><kbd>D</kbd><span data-i18n="controls.roll">roll / dodge</span></div>
+      <div><kbd>LMB</kbd><span data-i18n="controls.cannons">cannons</span></div>
+      <div><kbd>F</kbd><span data-i18n="controls.missile">missile</span></div>
+      <div><kbd>R</kbd><span data-i18n="controls.reload">reload</span></div>
+      <div><kbd>TAB</kbd><span data-i18n="controls.scoreboard">scoreboard</span></div>
+      <div><kbd>H</kbd><span data-i18n="controls.hangar">hangar / forfeit</span></div>
+      <div><kbd>C</kbd><span data-i18n="controls.lookBack">look back</span></div>
+      <div><kbd>ESC</kbd><span data-i18n="controls.pause">pause</span></div>
     </div>
-    <div class="touch-hint">DRAG THE LEFT STICK TO STEER · FIRE SHOOTS · MSL LAUNCHES</div>
-    <div class="foot">EVERY KILL EARNS <b>+300 XP</b> &amp; <b>+$220</b> · 8 AIRCRAFT · 30 LEVELS</div>
+    <div class="touch-hint" data-i18n="menu.touchHint">DRAG THE LEFT STICK TO STEER · FIRE SHOOTS · MSL LAUNCHES</div>
+    <div class="foot" data-i18n-html="menu.foot">EVERY KILL EARNS <b>+300 XP</b> &amp; <b>+$220</b> · 8 AIRCRAFT · 30 LEVELS</div>
   </div>
 </div>
 
 <div class="screen hangar hidden" id="hangar">
   <div class="hangar-head">
     <div class="hangar-title">
-      <h2>HANGAR</h2>
-      <p>Earn XP and credits in combat. Unlock by level, then buy with credits.</p>
+      <h2 data-i18n="hangar.title">HANGAR</h2>
+      <p data-i18n="hangar.sub">Earn XP and credits in combat. Unlock by level, then buy with credits.</p>
     </div>
     <div class="hangar-wallet">
-      <div><span>LEVEL</span><b data-el="h-level">1</b></div>
-      <div><span>CREDITS</span><b data-el="h-money">$0</b></div>
-      <button class="btn primary small" data-el="hangar-launch" id="hangar-launch">LAUNCH</button>
-      <button class="btn ghost small" data-el="hangar-close" id="hangar-close">CLOSE</button>
+      <div><span data-i18n="menu.level">LEVEL</span><b data-el="h-level">1</b></div>
+      <div><span data-i18n="menu.credits">CREDITS</span><b data-el="h-money">$0</b></div>
+      <button class="btn primary small" data-el="hangar-launch" id="hangar-launch" data-i18n="menu.launch">LAUNCH</button>
+      <button class="btn ghost small" data-el="hangar-close" id="hangar-close" data-i18n="score.close">CLOSE</button>
+      <label class="lang-select mini">
+        <span data-i18n="menu.language">LANGUAGE</span>
+        <select data-el="lang-select-hangar" id="lang-select-hangar">${this.langOptions()}</select>
+      </label>
     </div>
   </div>
   <div class="hangar-body">
     <div class="hangar-stage" data-el="hangar-stage">
       <canvas data-el="hangar-canvas" id="hangar-canvas"></canvas>
       <div class="stage-labels">
-        <span class="stage-kicker">AIRCRAFT INSPECTION</span>
+        <span class="stage-kicker" data-i18n="hangar.inspection">AIRCRAFT INSPECTION</span>
         <b data-el="stage-name">P-51 MUSTANG</b>
         <em data-el="stage-era">1944 · USA</em>
         <p data-el="stage-tag">Bare-metal legend.</p>
       </div>
-      <div class="stage-hint">HOVER AN AIRCRAFT TO INSPECT · CLICK TO SPIN FASTER</div>
+      <div class="stage-hint" data-i18n="hangar.hint">HOVER AN AIRCRAFT TO INSPECT · CLICK TO SPIN FASTER</div>
     </div>
     <div class="plane-grid" data-el="plane-grid" id="plane-grid"></div>
   </div>
@@ -244,65 +293,65 @@ export class UI {
   <div class="hud-topleft panel">
     <div class="pilot-row"><i class="online-dot"></i><b data-el="hud-name">PILOT</b><span class="lvl" data-el="hud-level">LV 1</span></div>
     <div class="xp-row"><div class="xpbar"><i data-el="hud-xp"></i></div><span data-el="hud-xptext">0 / 400</span></div>
-    <div class="credit-row"><span>CREDITS</span><b data-el="hud-money">0</b></div>
+    <div class="credit-row"><span data-i18n="menu.credits">CREDITS</span><b data-el="hud-money">0</b></div>
   </div>
   <div class="hud-topright">
     <div class="top-stats panel">
-      <div><span>KILLS</span><b data-el="hud-kills">0</b></div>
-      <div><span>DEATHS</span><b data-el="hud-deaths">0</b></div>
-      <div><span>PING</span><b data-el="hud-ping">--</b></div>
-      <button class="icon-btn" data-el="mute-btn" id="mute-btn" title="Mute (M)">♪</button>
+      <div><span data-i18n="hud.kills">KILLS</span><b data-el="hud-kills">0</b></div>
+      <div><span data-i18n="hud.deaths">DEATHS</span><b data-el="hud-deaths">0</b></div>
+      <div><span data-i18n="hud.ping">PING</span><b data-el="hud-ping">--</b></div>
+      <button class="icon-btn" data-el="mute-btn" id="mute-btn" data-i18n-title="hud.mute" title="Mute (M)">♪</button>
     </div>
     <div class="killfeed" data-el="killfeed" id="killfeed"></div>
   </div>
-  <div class="weather-tag" data-el="weather-tag"><span>WEATHER</span><b>CLEAR</b></div>
+  <div class="weather-tag" data-el="weather-tag"><span data-i18n="hud.weather">WEATHER</span><b>CLEAR</b></div>
   <div class="hud-left">
     <div class="speedo panel">
-      <div class="speed"><b data-el="hud-speed">0</b><span>KM/H</span></div>
+      <div class="speed"><b data-el="hud-speed">0</b><span data-i18n="hud.kmh">KM/H</span></div>
       <div class="throttle">
-        <div class="thr-head"><span>THROTTLE</span><b data-el="hud-throttle-num">75%</b></div>
+        <div class="thr-head"><span data-i18n="hud.throttle">THROTTLE</span><b data-el="hud-throttle-num">75%</b></div>
         <div class="thrbar"><i data-el="hud-throttle"></i></div>
-        <div class="thr-keys"><kbd>S</kbd><span>DEC</span><kbd>W</kbd><span>INC</span></div>
+        <div class="thr-keys"><kbd>S</kbd><span data-i18n="hud.dec">DEC</span><kbd>W</kbd><span data-i18n="hud.inc">INC</span></div>
       </div>
     </div>
-    <div class="alt panel"><span>ALT</span><b data-el="hud-alt">0</b><em>M</em></div>
-    <div class="alt panel"><span>G LOAD</span><b data-el="hud-g">1.0</b><em>G</em></div>
-    <div class="alt panel"><span>AIRFRAME</span><b data-el="hud-plane">MUSTANG</b><em data-el="hud-era">1944</em></div>
+    <div class="alt panel"><span data-i18n="hud.alt">ALT</span><b data-el="hud-alt">0</b><em data-i18n="hud.m">M</em></div>
+    <div class="alt panel"><span data-i18n="hud.gload">G LOAD</span><b data-el="hud-g">1.0</b><em data-i18n="hud.g">G</em></div>
+    <div class="alt panel"><span data-i18n="hud.airframe">AIRFRAME</span><b data-el="hud-plane">MUSTANG</b><em data-el="hud-era">1944</em></div>
     <div class="airframe-meta" data-el="hud-gun">6 x .50 CAL</div>
     <div class="systems panel">
-      <div class="sys-head"><span>SYSTEMS</span><b data-el="sys-status">NOMINAL</b></div>
-      <div class="sys-row" data-el="sys-engine"><span>ENG</span><div class="segs"><i></i><i></i><i></i></div></div>
-      <div class="sys-row" data-el="sys-wing"><span>WING</span><div class="segs"><i></i><i></i><i></i></div></div>
-      <div class="sys-row" data-el="sys-tail"><span>TAIL</span><div class="segs"><i></i><i></i><i></i></div></div>
+      <div class="sys-head"><span data-i18n="hud.systems">SYSTEMS</span><b data-el="sys-status">NOMINAL</b></div>
+      <div class="sys-row" data-el="sys-engine"><span data-i18n="hud.eng">ENG</span><div class="segs"><i></i><i></i><i></i></div></div>
+      <div class="sys-row" data-el="sys-wing"><span data-i18n="hud.wing">WING</span><div class="segs"><i></i><i></i><i></i></div></div>
+      <div class="sys-row" data-el="sys-tail"><span data-i18n="hud.tail">TAIL</span><div class="segs"><i></i><i></i><i></i></div></div>
     </div>
     <div class="hud-data panel" data-el="hud-data">
-      <div class="data-row basic"><span>V/S</span><b data-el="hud-vsi">0</b><em>M/S</em></div>
-      <div class="data-row basic"><span>AOA</span><b data-el="hud-aoa">0</b><em>°</em></div>
-      <div class="data-row basic hud-rpm"><span>RPM</span><b data-el="hud-rpm">0</b></div>
-      <div class="data-row adv"><span>MACH</span><b data-el="hud-mach">0.00</b></div>
-      <div class="data-row adv"><span>ENERGY</span><b data-el="hud-energy">0</b><em>M</em></div>
-      <div class="data-row adv"><span>MARGIN</span><b data-el="hud-margin">0</b><em>KM/H</em></div>
+      <div class="data-row basic"><span data-i18n="hud.vs">V/S</span><b data-el="hud-vsi">0</b><em>M/S</em></div>
+      <div class="data-row basic"><span data-i18n="hud.aoa">AOA</span><b data-el="hud-aoa">0</b><em>°</em></div>
+      <div class="data-row basic hud-rpm"><span data-i18n="hud.rpm">RPM</span><b data-el="hud-rpm">0</b></div>
+      <div class="data-row adv"><span data-i18n="hud.mach">MACH</span><b data-el="hud-mach">0.00</b></div>
+      <div class="data-row adv"><span data-i18n="hud.energy">ENERGY</span><b data-el="hud-energy">0</b><em data-i18n="hud.m">M</em></div>
+      <div class="data-row adv"><span data-i18n="hud.margin">MARGIN</span><b data-el="hud-margin">0</b><em data-i18n="hud.kmh">KM/H</em></div>
     </div>
     <div class="target-panel panel hidden" data-el="target-panel">
-      <div class="target-head"><span>TARGET</span><b data-el="tgt-name">—</b></div>
-      <div class="target-row"><span>RNG</span><b data-el="tgt-range">—</b><span>ALT</span><b data-el="tgt-alt">—</b></div>
-      <div class="target-row"><span>Vc</span><b data-el="tgt-closure">—</b><em>M/S</em></div>
+      <div class="target-head"><span data-i18n="hud.target">TARGET</span><b data-el="tgt-name">—</b></div>
+      <div class="target-row"><span data-i18n="hud.rng">RNG</span><b data-el="tgt-range">—</b><span data-i18n="hud.alt">ALT</span><b data-el="tgt-alt">—</b></div>
+      <div class="target-row"><span data-i18n="hud.vc">Vc</span><b data-el="tgt-closure">—</b><em>M/S</em></div>
     </div>
     <div class="missile-panel panel hidden" id="missile-panel" data-el="missile-panel">
-      <div class="msl-head"><span>MISSILES</span><b data-el="hud-missiles">2</b></div>
+      <div class="msl-head"><span data-i18n="hud.missiles">MISSILES</span><b data-el="hud-missiles">2</b></div>
       <div class="msl-lockbar"><i data-el="hud-lockbar"></i></div>
       <div class="msl-status" data-el="hud-lock-status">NO LOCK</div>
     </div>
   </div>
   <div class="hud-bottom">
     <div class="hull panel">
-      <div class="hull-head"><span>HULL INTEGRITY</span><b data-el="hud-hpnum">100</b></div>
+      <div class="hull-head"><span data-i18n="hud.hull">HULL INTEGRITY</span><b data-el="hud-hpnum">100</b></div>
       <div class="hullbar"><i data-el="hud-hp"></i></div>
     </div>
     <div class="ammo panel">
-      <div class="ammo-head"><span>CANNONS</span><b data-el="hud-ammo">90</b></div>
+      <div class="ammo-head"><span data-i18n="hud.cannons">CANNONS</span><b data-el="hud-ammo">90</b></div>
       <div class="ammobar"><i data-el="hud-ammo-fill"></i></div>
-      <div class="reload hidden" data-el="hud-reload">RELOADING <i></i></div>
+      <div class="reload hidden" data-el="hud-reload"><span data-i18n="hud.reloading">RELOADING</span> <i></i></div>
     </div>
     <div class="minimap-wrap panel">
       <canvas data-el="minimap" id="minimap" width="180" height="180"></canvas>
@@ -310,21 +359,21 @@ export class UI {
     </div>
   </div>
   <div class="mobile-controls" data-el="mobile-controls">
-    <div class="touch-stick" data-el="touch-stick" aria-label="Steering">
+    <div class="touch-stick" data-el="touch-stick" data-i18n-aria="hud.ariaSteer" aria-label="Steering">
       <div class="touch-knob" data-el="touch-knob"></div>
     </div>
     <div class="touch-actions">
-      <button class="touch-btn msl" data-el="touch-msl" aria-label="Launch missile">MSL</button>
-      <button class="touch-btn small" data-el="touch-reload" aria-label="Reload">R</button>
-      <button class="touch-btn small" data-el="touch-look" aria-label="Look back">C</button>
-      <button class="touch-btn small" data-el="touch-score" aria-label="Scoreboard">TAB</button>
-      <button class="touch-btn small" data-el="touch-pause" aria-label="Pause">II</button>
-      <button class="touch-btn small" data-el="touch-fullscreen" aria-label="Fullscreen">⛶</button>
+      <button class="touch-btn msl" data-el="touch-msl" data-i18n-aria="hud.ariaMsl" aria-label="Launch missile">MSL</button>
+      <button class="touch-btn small" data-el="touch-reload" data-i18n-aria="hud.ariaReload" aria-label="Reload">R</button>
+      <button class="touch-btn small" data-el="touch-look" data-i18n-aria="hud.ariaLook" aria-label="Look back">C</button>
+      <button class="touch-btn small" data-el="touch-score" data-i18n-aria="hud.ariaScore" aria-label="Scoreboard">TAB</button>
+      <button class="touch-btn small" data-el="touch-pause" data-i18n-aria="hud.ariaPause" aria-label="Pause">II</button>
+      <button class="touch-btn small" data-el="touch-fullscreen" data-i18n-aria="hud.ariaFullscreen" aria-label="Fullscreen">⛶</button>
       <div class="touch-throttle">
-        <button class="touch-btn small" data-el="touch-thr-up" aria-label="Throttle up">▲</button>
-        <button class="touch-btn small" data-el="touch-thr-down" aria-label="Throttle down">▼</button>
+        <button class="touch-btn small" data-el="touch-thr-up" data-i18n-aria="hud.ariaUp" aria-label="Throttle up">▲</button>
+        <button class="touch-btn small" data-el="touch-thr-down" data-i18n-aria="hud.ariaDown" aria-label="Throttle down">▼</button>
       </div>
-      <button class="touch-btn fire" data-el="touch-fire" aria-label="Fire">FIRE</button>
+      <button class="touch-btn fire" data-el="touch-fire" data-i18n-aria="hud.ariaFire" aria-label="Fire">FIRE</button>
     </div>
   </div>
   <canvas class="reticle-canvas" data-el="reticle" aria-hidden="true"></canvas>
@@ -336,54 +385,54 @@ export class UI {
     </svg>
     <div class="hitmark" data-el="hitmark"></div>
   </div>
-  <div class="stall hidden" data-el="stall">STALL</div>
+  <div class="stall hidden" data-el="stall" data-i18n="hud.stall">STALL</div>
   <div class="hit-zone" data-el="hit-zone"></div>
   <div class="vignette" data-el="vignette"></div>
   <div class="lightning-flash" data-el="lightning-flash"></div>
   <div class="alerts" data-el="alerts"></div>
-  <div class="crosshair-msg hidden" data-el="crosshair-msg">RETURN TO COMBAT AREA</div>
+  <div class="crosshair-msg hidden" data-el="crosshair-msg" data-i18n="hud.returnArea">RETURN TO COMBAT AREA</div>
 </div>
 
 <div class="screen overlay death hidden" id="death">
   <div class="death-card">
-    <div class="death-kicker">SIGNAL LOST</div>
+    <div class="death-kicker" data-i18n="death.signal">SIGNAL LOST</div>
     <h2 data-el="death-title">SHOT DOWN</h2>
-    <p class="death-by">BY <b data-el="death-by">UNKNOWN</b></p>
+    <p class="death-by"><span data-i18n="death.by">BY</span> <b data-el="death-by">UNKNOWN</b></p>
     <div class="death-detail" data-el="death-detail">AIRFRAME DESTROYED</div>
-    <div class="death-respawn">REDEPLOY IN <b data-el="death-count">4</b></div>
+    <div class="death-respawn"><span data-i18n="death.redeployIn">REDEPLOY IN</span> <b data-el="death-count">4</b></div>
     <div class="death-btns">
-      <button class="btn primary" data-el="redeploy" id="redeploy">REDEPLOY NOW</button>
-      <button class="btn ghost" data-el="death-hangar" id="death-hangar">HANGAR</button>
+      <button class="btn primary" data-el="redeploy" id="redeploy" data-i18n="death.redeployNow">REDEPLOY NOW</button>
+      <button class="btn ghost" data-el="death-hangar" id="death-hangar" data-i18n="death.hangar">HANGAR</button>
     </div>
   </div>
 </div>
 
 <div class="screen overlay scorebox hidden" id="score">
-  <h2>SCOREBOARD</h2>
+  <h2 data-i18n="score.title">SCOREBOARD</h2>
   <p class="score-summary" data-el="score-summary"></p>
   <div class="score-table" data-el="score-rows"></div>
-  <button class="btn ghost small score-close" data-el="score-close" id="score-close">CLOSE</button>
+  <button class="btn ghost small score-close" data-el="score-close" id="score-close" data-i18n="score.close">CLOSE</button>
 </div>
 
 <div class="screen overlay pause hidden" id="pause">
   <div class="pause-card">
-    <span class="pause-kicker">SORTIE SUSPENDED</span>
-    <h2>PAUSED</h2>
-    <p>Local controls are paused. The arena keeps running.</p>
+    <span class="pause-kicker" data-i18n="pause.kicker">SORTIE SUSPENDED</span>
+    <h2 data-i18n="pause.title">PAUSED</h2>
+    <p data-i18n="pause.body">Local controls are paused. The arena keeps running.</p>
     <div class="pause-actions">
-      <button class="btn primary" data-el="pause-resume" id="pause-resume">RESUME</button>
-      <button class="btn ghost" data-el="pause-hangar" id="pause-hangar">HANGAR</button>
-      <button class="btn ghost" data-el="pause-reset" id="pause-reset">RESET PROGRESS</button>
+      <button class="btn primary" data-el="pause-resume" id="pause-resume" data-i18n="pause.resume">RESUME</button>
+      <button class="btn ghost" data-el="pause-hangar" id="pause-hangar" data-i18n="pause.hangar">HANGAR</button>
+      <button class="btn ghost" data-el="pause-reset" id="pause-reset" data-i18n="pause.reset">RESET PROGRESS</button>
     </div>
-    <span class="pause-note">RESET CLEARS XP, CREDITS, KILLS AND OWNED AIRCRAFT</span>
+    <span class="pause-note" data-i18n="pause.resetNote">RESET CLEARS XP, CREDITS, KILLS AND OWNED AIRCRAFT</span>
   </div>
 </div>
 
 <div class="screen overlay connecting hidden" id="connecting">
   <div class="connect-card">
     <div class="spinner"></div>
-    <h3 data-el="connect-text">CONNECTING TO ARENA</h3>
-    <p>Establishing uplink…</p>
+    <h3 data-el="connect-text" data-i18n="connect.title">CONNECTING TO ARENA</h3>
+    <p data-i18n="connect.sub">Establishing uplink…</p>
   </div>
 </div>
 
@@ -448,7 +497,7 @@ export class UI {
     }
     const btn = this.el['pause-reset'];
     if (btn) {
-      btn.textContent = 'RESET PROGRESS';
+      btn.textContent = t('pause.reset');
       btn.classList.remove('danger');
     }
   }
@@ -474,14 +523,15 @@ export class UI {
     this.el['menu-kills'].textContent = String(profile.kills);
     this.el['h-level'].textContent = String(info.level);
     this.el['h-money'].textContent = `$${fmt(profile.money)}`;
-    this.el['hud-level'].textContent = `LV ${info.level}`;
+    this.el['hud-level'].textContent = t('hud.level', { level: info.level });
     this.el['hud-money'].textContent = fmt(profile.money);
     this.el['hud-kills'].textContent = String(profile.kills);
     this.el['hud-deaths'].textContent = String(profile.deaths);
     this.el['hud-name'].textContent = profile.name.toUpperCase();
     const pct = Math.round(info.pct * 100);
     this.el['hud-xp'].style.width = `${pct}%`;
-    this.el['hud-xptext'].textContent = info.level >= MAX_LEVEL ? 'MAX LEVEL' : `${fmt(info.into)} / ${fmt(info.need)} XP`;
+    this.el['hud-xptext'].textContent =
+      info.level >= MAX_LEVEL ? t('hud.maxLevel') : `${fmt(info.into)} / ${fmt(info.need)} XP`;
     const nameInput = this.el['name-input'] as HTMLInputElement;
     if (nameInput && !nameInput.matches(':focus')) nameInput.value = profile.name;
     if (this.screen === 'hangar') this.renderHangar();
@@ -522,22 +572,22 @@ export class UI {
       const levelOk = info.level >= spec.level;
       const afford = p.money >= spec.price;
       let action = 'buy';
-      let label = `BUY $${fmt(spec.price)}`;
+      let label = t('hangar.buy', { price: `$${fmt(spec.price)}` });
       let disabled = false;
       if (owned && selected) {
         action = 'select';
-        label = 'ACTIVE';
+        label = t('hangar.active');
         disabled = true;
       } else if (owned) {
         action = 'select';
-        label = 'EQUIP';
+        label = t('hangar.equip');
       } else if (!levelOk) {
         action = 'buy';
-        label = `LEVEL ${spec.level}`;
+        label = t('hangar.levelReq', { level: spec.level });
         disabled = true;
       } else if (!afford) {
         action = 'buy';
-        label = `NEED $${fmt(spec.price - p.money)}`;
+        label = t('hangar.need', { price: `$${fmt(spec.price - p.money)}` });
         disabled = true;
       }
       const cls = [
@@ -549,17 +599,17 @@ export class UI {
       const shot = shots.get(spec.id);
       return `<article class="${cls}" data-plane-id="${spec.id}" style="--accent:${spec.accent};--body:${spec.body}">
         <div class="card-top">
-          <span class="tier">TIER ${spec.tier}</span>
-          <span class="req ${levelOk ? 'ok' : 'no'}">LVL ${spec.level}</span>
+          <span class="tier">${t('hangar.tier', { tier: spec.tier })}</span>
+          <span class="req ${levelOk ? 'ok' : 'no'}">${t('hangar.lvl', { level: spec.level })}</span>
         </div>
         <div class="card-visual">${shot ? `<img class="plane-shot" src="${shot}" alt="${spec.name}" />` : planeIcon(spec.body, spec.accent, spec.model.kind === 'prop')}</div>
-        <div class="card-era">${spec.era} <em>${spec.model.kind.toUpperCase()}</em></div>
+        <div class="card-era">${spec.era} <em>${t(spec.model.kind === 'jet' ? 'plane.jet' : 'plane.prop')}</em></div>
         <h3>${spec.name}</h3>
-        <p class="card-tag">${spec.tagline}</p>
+        <p class="card-tag">${this.planeTagline(spec.id)}</p>
         <div class="card-guns">${spec.gunLabel}${spec.missileLabel ? ` · ${spec.missileLabel}` : ''}</div>
         <div class="card-stats">${statBars(spec)}</div>
         <div class="card-foot">
-          <div class="card-price">${owned ? '<span class="owned-tag">OWNED</span>' : `$${fmt(spec.price)}`}</div>
+          <div class="card-price">${owned ? `<span class="owned-tag">${t('hangar.owned')}</span>` : `$${fmt(spec.price)}`}</div>
           <button class="btn ${disabled ? 'disabled' : selected ? 'active' : 'ghost'} small" data-plane="${spec.id}" data-action="${action}" data-disabled="${disabled ? 1 : 0}">${label}</button>
         </div>
       </article>`;
@@ -567,12 +617,17 @@ export class UI {
     this.inspectPlane(this.preview.current || p.plane, false);
   }
 
+  private planeTagline(id: string): string {
+    if (!PLANE_BY_ID[id]) return '';
+    return t(`plane.${id}` as Parameters<typeof t>[0]);
+  }
+
   private inspectPlane(id: string, hover: boolean) {
     const spec = this.preview.setPlane(id, hover);
     if (!spec) return;
     this.el['stage-name'].textContent = spec.name;
-    this.el['stage-era'].textContent = `${spec.era} · TIER ${spec.tier}`;
-    this.el['stage-tag'].textContent = spec.tagline;
+    this.el['stage-era'].textContent = `${spec.era} · ${t('hangar.tier', { tier: spec.tier })}`;
+    this.el['stage-tag'].textContent = this.planeTagline(spec.id);
   }
 
   updateHangar(dt: number) {
@@ -631,9 +686,9 @@ export class UI {
       this.el['hud-missiles'].textContent = String(Math.max(0, f.missileAmmo));
       this.el['hud-lockbar'].style.width = `${Math.round(f.lockPct * 100)}%`;
       this.el['hud-lockbar'].classList.toggle('ready', f.lockReady);
-      let status = 'NO LOCK';
-      if (f.lockReady) status = `LOCKED · ${f.lockName || 'TARGET'} · F`;
-      else if (f.lockPct > 0) status = `LOCKING ${Math.round(f.lockPct * 100)}%`;
+      let status = t('hud.noLock');
+      if (f.lockReady) status = `${t('hud.locked')} · ${f.lockName || t('hud.targetFallback')} · F`;
+      else if (f.lockPct > 0) status = t('hud.locking', { pct: Math.round(f.lockPct * 100) });
       else if (f.lockReason) status = f.lockReason;
       this.el['hud-lock-status'].textContent = status;
       this.el['hud-lock-status'].classList.toggle('ready', f.lockReady);
@@ -678,7 +733,7 @@ export class UI {
     apply('tail', sys.tail);
     const worst = Math.max(sys.engine, sys.wingL, sys.wingR, sys.tail);
     const status = this.el['sys-status'];
-    status.textContent = worst >= 3 ? 'CRITICAL' : worst > 0 ? 'DAMAGED' : 'NOMINAL';
+    status.textContent = worst >= 3 ? t('hud.critical') : worst > 0 ? t('hud.damaged') : t('hud.nominal');
     status.classList.toggle('warn', worst > 0 && worst < 3);
     status.classList.toggle('crit', worst >= 3);
   }
@@ -776,7 +831,7 @@ export class UI {
     window.setTimeout(() => a.remove(), 3000);
   }
 
-  showConnecting(text = 'CONNECTING TO ARENA') {
+  showConnecting(text = t('connect.title')) {
     this.el['connect-text'].textContent = text;
     document.getElementById('connecting')?.classList.remove('hidden');
   }
@@ -785,11 +840,11 @@ export class UI {
     document.getElementById('connecting')?.classList.add('hidden');
   }
 
-  showDeath(killer: string, plane: string, detail = 'AIRFRAME DESTROYED', title = 'SHOT DOWN') {
+  showDeath(killer: string, plane: string, detail = t('death.destroyed'), title = t('death.shotDown')) {
     this.screen = 'dead';
     this.hangarReturn = 'dead';
     this.el['death-title'].textContent = title;
-    this.el['death-by'].textContent = killer ? killer.toUpperCase() : 'THE SEA';
+    this.el['death-by'].textContent = killer ? killer.toUpperCase() : t('death.theSea');
     this.el['death-detail'].textContent = detail;
     this.applyScreen();
     this.setCrosshairMsg(null);
@@ -808,15 +863,17 @@ export class UI {
   showScore(show: boolean, roster: RosterEntry[], myId: string) {
     const box = document.getElementById('score');
     if (!box) return;
+    this.showScoreVisible = show;
+    this.myId = myId;
     box.classList.toggle('hidden', !show);
     if (!show) return;
     const rows = [...roster].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
     const humans = rows.filter((r) => !r.bot).length;
     const bots = rows.length - humans;
-    this.el['score-summary'].textContent = `${humans} PLAYER${humans === 1 ? '' : 'S'} · ${bots} BOT${bots === 1 ? '' : 'S'}`;
-    this.el['score-rows'].innerHTML = `<div class="score-row head"><span>#</span><span>PILOT</span><span>LVL</span><span>KILLS</span><span>DEATHS</span></div>${rows
+    this.el['score-summary'].textContent = t('score.summary', { players: humans, bots });
+    this.el['score-rows'].innerHTML = `<div class="score-row head"><span>#</span><span>${t('score.pilot')}</span><span>${t('score.lvl')}</span><span>${t('score.kills')}</span><span>${t('score.deaths')}</span></div>${rows
       .map(
-        (r, i) => `<div class="score-row ${r.id === myId ? 'me' : ''}"><span>${i + 1}</span><span>${esc(r.name)} <em class="${r.bot ? 'bot-tag' : 'player-tag'}">${r.bot ? 'BOT' : 'PLAYER'}</em></span><span>${r.level}</span><span>${r.kills}</span><span>${r.deaths}</span></div>`,
+        (r, i) => `<div class="score-row ${r.id === myId ? 'me' : ''}"><span>${i + 1}</span><span>${esc(r.name)} <em class="${r.bot ? 'bot-tag' : 'player-tag'}">${r.bot ? t('score.bot') : t('score.player')}</em></span><span>${r.level}</span><span>${r.kills}</span><span>${r.deaths}</span></div>`,
       )
       .join('')}`;
   }
@@ -1019,7 +1076,9 @@ export class UI {
 
     const nm = this.el['mm-label'];
     if (nm) {
-      nm.textContent = Number.isFinite(nearest) ? `TACTICAL · ${Math.round(nearest / 10) * 10}M` : 'TACTICAL';
+      nm.textContent = Number.isFinite(nearest)
+        ? `${t('hud.tactical')} · ${Math.round(nearest / 10) * 10}M`
+        : t('hud.tactical');
     }
   }
 
@@ -1030,9 +1089,17 @@ export class UI {
   }
 
   setWeather(kind: WeatherKind) {
+    this.lastWeather = kind;
     const tag = this.el['weather-tag'];
     if (!tag) return;
-    const label = kind === 'cloudy' ? 'OVERCAST' : kind === 'storm' ? 'THUNDERSTORM' : kind === 'rain' ? 'RAIN' : 'CLEAR';
+    const label =
+      kind === 'cloudy'
+        ? t('weather.cloudy')
+        : kind === 'storm'
+          ? t('weather.storm')
+          : kind === 'rain'
+            ? t('weather.rain')
+            : t('weather.clear');
     const b = tag.querySelector('b');
     if (b) b.textContent = label;
     tag.classList.remove('clear', 'cloudy', 'rain', 'storm');
@@ -1051,7 +1118,7 @@ export class UI {
 
   private async shareGame() {
     const url = 'https://sky.zuraregan.workers.dev/';
-    const text = 'ACEWAKE — free browser aerial combat. Fly WWII fighters and modern jets, dodge missiles and climb the ranks.';
+    const text = t('share.text');
     if (navigator.share) {
       try {
         await navigator.share({ title: 'ACEWAKE', text, url });
@@ -1063,13 +1130,13 @@ export class UI {
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(`${text}\n${url}`);
-        this.toast('LINK COPIED', 'Send it to a wingman.', 'good');
+        this.toast(t('share.copied'), t('share.copiedSub'), 'good');
         return;
       }
     } catch {
       // Fall back to a manual copy box.
     }
-    window.prompt('Copy this link', url);
+    window.prompt(t('share.prompt'), url);
   }
 
   private bindTouchControls() {

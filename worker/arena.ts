@@ -152,6 +152,7 @@ interface Player {
   lockSince: number;
   lastLockSent: number;
   lockReason: string;
+  lockReasonKey: string;
   lockReady: boolean;
   gLoad: number;
   lastMissileAt: number;
@@ -362,7 +363,7 @@ export class Arena {
     if (budget.tokens < 1) {
       budget.strikes++;
       if (budget.strikes > 40) {
-        this.send(ws, { t: 'notice', text: 'RATE LIMIT - connection closed.' });
+        this.send(ws, { t: 'notice', text: 'RATE LIMIT - connection closed.', key: 'notice.rateLimit' });
         try {
           ws.close(4008, 'rate limit');
         } catch {
@@ -427,7 +428,7 @@ export class Arena {
     if (this.pidOf.get(ws)) return;
     const id = String(m.id || '');
     if (!/^[A-Za-z0-9_-]{6,40}$/.test(id)) {
-      this.send(ws, { t: 'notice', text: 'Invalid pilot id.' });
+      this.send(ws, { t: 'notice', text: 'Invalid pilot id.', key: 'notice.invalidPilot' });
       try {
         ws.close(4001, 'bad id');
       } catch {}
@@ -435,7 +436,7 @@ export class Arena {
     }
     const existing = this.playerSocket.get(id);
     if (existing && existing !== ws) {
-      this.send(existing, { t: 'notice', text: 'Session resumed elsewhere.' });
+      this.send(existing, { t: 'notice', text: 'Session resumed elsewhere.', key: 'notice.sessionResumed' });
       this.pidOf.set(existing, '');
       try {
         existing.close(4002, 'replaced');
@@ -445,7 +446,7 @@ export class Arena {
     }
     const humans = [...this.players.values()].filter((p) => !p.bot).length;
     if (humans >= MAX_PLAYERS) {
-      this.send(ws, { t: 'notice', text: 'Arena is full. Try again shortly.' });
+      this.send(ws, { t: 'notice', text: 'Arena is full. Try again shortly.', key: 'notice.arenaFull' });
       try {
         ws.close(4003, 'arena full');
       } catch {}
@@ -481,6 +482,7 @@ export class Arena {
       lockSince: 0,
       lastLockSent: 0,
       lockReason: '',
+      lockReasonKey: '',
       lockReady: false,
       gLoad: 0,
       lastMissileAt: 0,
@@ -550,17 +552,17 @@ export class Arena {
 
   private lockCheck(p: Player, target: Player, now: number) {
     const spec = planeOf(p.plane);
-    if (spec.missiles <= 0) return { ok: false, reason: 'NO MISSILES', lockTime: 0, d: 0 };
-    if (p.missilesLeft <= 0) return { ok: false, reason: 'MISSILE RACKS EMPTY', lockTime: 0, d: 0 };
+    if (spec.missiles <= 0) return { ok: false, reason: 'NO MISSILES', reasonKey: 'lock.noMissiles', lockTime: 0, d: 0 };
+    if (p.missilesLeft <= 0) return { ok: false, reason: 'MISSILE RACKS EMPTY', reasonKey: 'lock.empty', lockTime: 0, d: 0 };
     const to = norm(sub(target.pos, p.pos));
     const d = dist(target.pos, p.pos);
-    if (dot(qForward(p.q), to) < 0.55) return { ok: false, reason: 'TARGET OUT OF SEEKER CONE', lockTime: 0, d };
-    if (d < 140 || d > MISSILE_MAX_RANGE) return { ok: false, reason: 'OUT OF LOCK RANGE', lockTime: 0, d };
+    if (dot(qForward(p.q), to) < 0.55) return { ok: false, reason: 'TARGET OUT OF SEEKER CONE', reasonKey: 'lock.cone', lockTime: 0, d };
+    if (d < 140 || d > MISSILE_MAX_RANGE) return { ok: false, reason: 'OUT OF LOCK RANGE', reasonKey: 'lock.range', lockTime: 0, d };
     const rear = dot(qForward(target.q), to) > 0.15;
-    if (!spec.allAspectMissiles && !rear) return { ok: false, reason: 'REAR ASPECT ONLY', lockTime: 0, d };
+    if (!spec.allAspectMissiles && !rear) return { ok: false, reason: 'REAR ASPECT ONLY', reasonKey: 'lock.rear', lockTime: 0, d };
     const lockTime = rear ? 1.2 : spec.allAspectMissiles ? 3.2 : 2.4;
     void now;
-    return { ok: true, reason: '', lockTime, d };
+    return { ok: true, reason: '', reasonKey: '', lockTime, d };
   }
 
   private sendLock(p: Player) {
@@ -573,8 +575,9 @@ export class Arena {
       p.lockTarget = '';
       p.lockSince = 0;
       p.lockReady = false;
-      this.send(ws, { t: 'lock', target: null, pct: 0, ready: false, ammo: p.missilesLeft, reason: p.lockReason });
+      this.send(ws, { t: 'lock', target: null, pct: 0, ready: false, ammo: p.missilesLeft, reason: p.lockReason, reasonKey: p.lockReasonKey });
       p.lockReason = '';
+      p.lockReasonKey = '';
       return;
     }
     const check = this.lockCheck(p, target, Date.now());
@@ -583,8 +586,10 @@ export class Arena {
       p.lockSince = 0;
       p.lockReady = false;
       p.lockReason = check.reason;
-      this.send(ws, { t: 'lock', target: null, pct: 0, ready: false, ammo: p.missilesLeft, reason: p.lockReason });
+      p.lockReasonKey = check.reasonKey;
+      this.send(ws, { t: 'lock', target: null, pct: 0, ready: false, ammo: p.missilesLeft, reason: p.lockReason, reasonKey: p.lockReasonKey });
       p.lockReason = '';
+      p.lockReasonKey = '';
       return;
     }
     const pct = clamp((Date.now() - p.lockSince) / Math.max(0.1, check.lockTime), 0, 1);
@@ -596,6 +601,7 @@ export class Arena {
       ready: p.lockReady,
       ammo: p.missilesLeft,
       reason: '',
+      reasonKey: '',
       lockTime: check.lockTime,
     });
     const targetWs = this.playerSocket.get(target.id);
@@ -618,6 +624,7 @@ export class Arena {
       p.lockTarget = '';
       p.lockSince = 0;
       p.lockReason = '';
+      p.lockReasonKey = '';
       this.sendLock(p);
       return;
     }
@@ -626,6 +633,7 @@ export class Arena {
       p.lockTarget = '';
       p.lockSince = 0;
       p.lockReason = check.reason;
+      p.lockReasonKey = check.reasonKey;
       this.sendLock(p);
       return;
     }
@@ -633,6 +641,7 @@ export class Arena {
       p.lockTarget = target.id;
       p.lockSince = Date.now();
       p.lockReason = '';
+      p.lockReasonKey = '';
       p.lockReady = false;
     }
     this.sendLock(p);
@@ -645,18 +654,23 @@ export class Arena {
     const spec = planeOf(p.plane);
     if (spec.missiles <= 0) return;
     if (p.missilesLeft <= 0) {
-      this.send(ws, { t: 'notice', text: 'MISSILE RACKS EMPTY' });
+      this.send(ws, { t: 'notice', text: 'MISSILE RACKS EMPTY', key: 'notice.racksEmpty' });
       return;
     }
     if (now - p.lastMissileAt < 700) return;
     const target = this.players.get(String(m.target || ''));
     if (!target || !target.alive || p.lockTarget !== target.id) {
-      this.send(ws, { t: 'notice', text: 'NO MISSILE LOCK' });
+      this.send(ws, { t: 'notice', text: 'NO MISSILE LOCK', key: 'toast.noLock' });
       return;
     }
     const check = this.lockCheck(p, target, now);
     if (!check.ok || !p.lockReady) {
-      this.send(ws, { t: 'notice', text: `LOCK NOT READY${check.reason ? ` - ${check.reason}` : ''}` });
+      this.send(ws, {
+        t: 'notice',
+        text: `LOCK NOT READY${check.reason ? ` - ${check.reason}` : ''}`,
+        key: 'notice.lockNotReady',
+        reasonKey: check.reasonKey,
+      });
       return;
     }
 
@@ -707,6 +721,7 @@ export class Arena {
         : tooClose
           ? 'TOO CLOSE - MISSILE DID NOT ARM'
           : 'FOX TWO - MISSILE AWAY',
+      key: overG ? 'notice.overG' : tooClose ? 'notice.tooClose' : 'notice.foxTwo',
     });
   }
 
@@ -879,7 +894,7 @@ export class Arena {
     this.saveProfile(prof);
     this.sendYou(p);
     this.spawn(p, Date.now());
-    this.send(ws, { t: 'notice', text: 'Progress reset. Back to the P-51 Mustang.' });
+    this.send(ws, { t: 'notice', text: 'Progress reset. Back to the P-51 Mustang.', key: 'notice.reset' });
     this.broadcastRoster();
   }
 
@@ -903,7 +918,12 @@ export class Arena {
     this.saveProfile(prof);
     this.send(ws, { t: 'buy', ok: true, plane: spec.id });
     this.sendYou(p);
-    this.send(ws, { t: 'notice', text: `${spec.name} added to your hangar.` });
+    this.send(ws, {
+      t: 'notice',
+      text: `${spec.name} added to your hangar.`,
+      key: 'notice.planeAdded',
+      vars: { plane: spec.name },
+    });
   }
 
   private onSelect(ws: WebSocket, m: any) {
@@ -917,7 +937,12 @@ export class Arena {
     p.plane = spec.id;
     this.saveProfile(prof);
     this.sendYou(p);
-    this.send(ws, { t: 'notice', text: `${spec.name} selected. It will launch on your next sortie.` });
+    this.send(ws, {
+      t: 'notice',
+      text: `${spec.name} selected. It will launch on your next sortie.`,
+      key: 'notice.planeSelected',
+      vars: { plane: spec.name },
+    });
   }
 
   // ---------------------------------------------------------------- combat
@@ -1037,6 +1062,7 @@ export class Arena {
     p.lockTarget = '';
     p.lockSince = 0;
     p.lockReason = '';
+    p.lockReasonKey = '';
     p.lockReady = false;
     p.gLoad = 0;
     p.lastMissileAt = 0;
@@ -1119,6 +1145,7 @@ export class Arena {
       lockSince: 0,
       lastLockSent: 0,
       lockReason: '',
+      lockReasonKey: '',
       lockReady: false,
       gLoad: 0,
       lastMissileAt: 0,

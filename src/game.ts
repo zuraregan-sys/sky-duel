@@ -38,16 +38,19 @@ import {
   emptySystems,
   engineFactor,
   stabilityFactor,
-  systemsLabel,
   worstSystem,
   type HitZone,
   type Systems,
 } from '../shared/damage';
+import { formatNumber, t } from './i18n';
 
 const RELOAD_MS = 2800;
 const RESPAWN_MS = 4200;
 const HIT_RADIUS = 10.5;
 const WORLD_SOFT_LIMIT = 6100;
+
+type I18nKey = Parameters<typeof t>[0];
+const zoneLabel = (zone: string) => t(`zone.${zone}` as I18nKey);
 
 interface RemoteSample {
   t: number;
@@ -311,7 +314,7 @@ export class Game {
   // identity
   private myId = '';
   private profile: Profile | null = null;
-  private myName = 'PILOT';
+  private myName = t('menu.callsignPlaceholder');
   private wantsPlay = false;
   private reconnecting = false;
 
@@ -528,14 +531,14 @@ export class Game {
     this.ui.onPlay = () => this.play();
     this.ui.onBuy = (plane) => {
       if (!this.net.connected) {
-        this.ui.toast('NOT CONNECTED', 'Launch a sortie first — the hangar needs a live arena link.', 'bad');
+        this.ui.toast(t('toast.notConnected'), t('toast.notConnectedHangar'), 'bad');
         return;
       }
       this.net.send({ t: 'buy', plane });
     };
     this.ui.onSelect = (plane) => {
       if (!this.net.connected) {
-        this.ui.toast('NOT CONNECTED', 'Launch a sortie first — the hangar needs a live arena link.', 'bad');
+        this.ui.toast(t('toast.notConnected'), t('toast.notConnectedHangar'), 'bad');
         return;
       }
       this.net.send({ t: 'select', plane });
@@ -608,7 +611,7 @@ export class Game {
     this.net.onMessage = (m) => this.onServer(m);
     this.net.onClose = () => {
       if (!this.wantsPlay) return;
-      this.ui.showConnecting('SIGNAL LOST — RECONNECTING');
+      this.ui.showConnecting(t('connect.lost'));
       if (this.reconnecting) return;
       this.reconnecting = true;
       window.setTimeout(() => {
@@ -726,7 +729,7 @@ export class Game {
     if (this.lockState.ready && this.lockState.ammo > 0 && this.lockState.target) {
       this.net.send({ t: 'missile', target: this.lockState.target });
     } else {
-      this.ui.toast('NO MISSILE LOCK', this.lockState.reason || 'Hold a target in the seeker cone.', 'bad');
+      this.ui.toast(t('toast.noLock'), this.lockState.reason || t('toast.noLockSub'), 'bad');
     }
   }
 
@@ -739,13 +742,13 @@ export class Game {
     localStorage.setItem('skyduel:name', name);
     this.sound.init();
     this.wantsPlay = true;
-    this.ui.showConnecting('CONNECTING TO ARENA');
+    this.ui.showConnecting(t('connect.title'));
     this.net.connect();
     clearTimeout(this.connectingTimer);
     this.connectingTimer = window.setTimeout(() => {
       if (!this.net.connected && this.ui.state === 'menu') {
         this.ui.hideConnecting();
-        this.ui.toast('CONNECTION FAILED', 'Could not reach the arena. Check your link and try again.', 'bad');
+        this.ui.toast(t('toast.connFailed'), t('toast.connFailedSub'), 'bad');
         this.wantsPlay = false;
       }
     }, 9000);
@@ -767,10 +770,8 @@ export class Game {
         this.mode = 'playing';
         this.sound.init();
         this.ui.toast(
-          'WELCOME TO THE ARENA',
-          this.touchMode
-            ? 'Drag the left stick to steer. Hold FIRE to shoot and tap MSL to launch.'
-            : 'Kill for XP and credits. Press TAB for the scoreboard.',
+          t('toast.welcome'),
+          this.touchMode ? t('toast.welcomeSubTouch') : t('toast.welcomeSubDesktop'),
         );
         break;
       }
@@ -799,7 +800,7 @@ export class Game {
         this.lockState.pct = m.pct;
         this.lockState.ready = m.ready;
         this.lockState.ammo = m.ammo;
-        this.lockState.reason = m.reason || '';
+        this.lockState.reason = m.reasonKey ? t(m.reasonKey as I18nKey) : m.reason || '';
         this.sound.lockWarning(
           'own',
           !!m.target && m.ammo > 0,
@@ -822,8 +823,8 @@ export class Game {
         this.world.setWeather(m.kind);
         this.ui.setWeather(m.kind);
         this.sound.setWeather(m.kind);
-        if (m.kind === 'storm') this.ui.toast('THUNDERSTORM', 'Lightning is active. Watch the sky.', 'bad');
-        else if (m.kind === 'rain') this.ui.toast('RAIN', 'Visibility is dropping.', 'normal');
+        if (m.kind === 'storm') this.ui.toast(t('toast.thunderstorm'), t('toast.thunderstormSub'), 'bad');
+        else if (m.kind === 'rain') this.ui.toast(t('toast.rain'), t('toast.rainSub'), 'normal');
         break;
       case 'lightning':
         this.onLightning(m);
@@ -862,7 +863,7 @@ export class Game {
               this.ui.hitMarker();
               this.sound.hit(m.zone);
             }
-            if (m.zone === 'pilot') this.ui.toast('COCKPIT HIT', 'Instant kill — +300 XP  +$220', 'good');
+            if (m.zone === 'pilot') this.ui.toast(t('toast.cockpitHit'), t('toast.cockpitHitSub'), 'good');
           }
         }
         break;
@@ -903,30 +904,40 @@ export class Game {
         break;
       case 'levelup': {
         this.sound.levelUp();
-        this.ui.toast(`LEVEL ${m.level}`, 'Rank up. New aircraft may be available in the hangar.', 'good');
+        this.ui.toast(t('toast.levelUp', { level: m.level }), t('toast.levelUpSub'), 'good');
         for (const id of m.unlocked) {
           const spec = planeOf(id);
-          this.ui.toast('AIRCRAFT UNLOCKED', `${spec.name} — ${spec.price === 0 ? 'free' : `$${spec.price.toLocaleString('en-US')}`}`, 'good');
+          const price = spec.price === 0 ? t('common.free') : `$${formatNumber(spec.price)}`;
+          this.ui.toast(t('toast.unlocked'), `${spec.name} — ${price}`, 'good');
         }
         this.ui.renderProfile(this.profile);
         break;
       }
       case 'notice':
-        this.ui.toast(m.text);
+        this.ui.toast(this.noticeText(m));
         break;
       case 'buy':
         if (m.ok) {
           const spec = planeOf(m.plane);
-          this.ui.toast('PURCHASED', spec.name);
+          this.ui.toast(t('toast.purchased'), spec.name);
           this.ui.renderProfile(this.profile);
         } else {
-          this.ui.toast('PURCHASE FAILED', m.error || 'Unknown error', 'bad');
+          this.ui.toast(t('toast.purchaseFailed'), m.error || t('common.unknownError'), 'bad');
         }
         break;
       case 'pong':
         this.ping = performance.now() - m.ts;
         break;
     }
+  }
+
+  private noticeText(m: Extract<ServerMsg, { t: 'notice' }>): string {
+    if (!m.key) return m.text;
+    const base = t(m.key as I18nKey, m.vars);
+    if (m.key === 'notice.lockNotReady' && m.reasonKey) {
+      return `${base} — ${t(m.reasonKey as I18nKey)}`;
+    }
+    return base;
   }
 
   private applyProfile(p: Profile) {
@@ -1058,16 +1069,16 @@ export class Game {
     if (this.ownMesh) this.ownMesh.group.visible = false;
     const title =
       reason === 'crash'
-        ? 'SPLASHED'
+        ? t('death.splashed')
         : reason === 'terrain'
-          ? 'CRASHED'
+          ? t('death.crashed')
           : reason === 'wing'
-            ? 'WING SHEARED'
+            ? t('death.wingSheared')
             : reason === 'hangar'
-              ? 'FORFEIT'
+              ? t('death.forfeit')
               : reason === 'lightning'
-                ? 'LIGHTNING'
-                : 'SHOT DOWN';
+                ? t('death.lightning')
+                : t('death.shotDown');
     this.ui.showDeath(killerName, planeOf(this.myPlane).name, detail, title);
     this.ui.setCrosshairMsg(null);
     this.ui.setStall(0);
@@ -1107,7 +1118,7 @@ export class Game {
   private enterHangar() {
     if (this.mode === 'hangar') return;
     if (this.mode === 'playing' && this.alive) {
-      if (!window.confirm('Leaving combat for the hangar counts as a death. Continue?')) return;
+      if (!window.confirm(t('confirm.hangarForfeit'))) return;
     }
     this.paused = false;
     this.ui.hidePause();
@@ -1140,7 +1151,7 @@ export class Game {
       return;
     }
     if (!this.net.connected) {
-      this.ui.toast('NOT CONNECTED', 'The arena link is down; reconnecting…', 'bad');
+      this.ui.toast(t('toast.notConnected'), t('toast.notConnectedReconnect'), 'bad');
       return;
     }
     this.pendingLaunch = true;
@@ -1175,10 +1186,10 @@ export class Game {
 
   private resetProgress() {
     if (!this.net.connected) {
-      this.ui.toast('NOT CONNECTED', 'Progress reset needs a live arena link.', 'bad');
+      this.ui.toast(t('toast.notConnected'), t('toast.notConnectedReset'), 'bad');
       return;
     }
-    this.ui.setPauseBusy('RESETTING...');
+    this.ui.setPauseBusy(t('pause.resetting'));
     this.net.send({ t: 'reset' });
   }
 
@@ -1276,7 +1287,7 @@ export class Game {
       let r = this.remotes.get(id);
       if (!r) {
         const entry = roster.find((x) => x.id === id);
-        r = this.createRemote(id, entry?.name || 'PILOT', entry?.bot || false, entry?.plane || 'mustang');
+        r = this.createRemote(id, entry?.name || t('menu.callsignPlaceholder'), entry?.bot || false, entry?.plane || 'mustang');
       }
       r.samples.push({ t: m.now, p: [x, y, z], q: [qx, qy, qz, qw], s: spd, hp, alive: !!alive });
       if (r.samples.length > 16) r.samples.shift();
@@ -1294,7 +1305,11 @@ export class Game {
     const feedName = (name: string, mine: boolean) => `<b class="${mine ? 'me' : ''}">${name.toUpperCase()}</b>`;
     const pilotKill = m.reason === 'pilot';
     const forfeit = m.reason === 'hangar';
-    const tag = pilotKill ? ' <span class="kf-sys">PILOT</span>' : forfeit ? ' <span class="kf-sys">FORFEIT</span>' : '';
+    const tag = pilotKill
+      ? ` <span class="kf-sys">${t('kill.pilot')}</span>`
+      : forfeit
+        ? ` <span class="kf-sys">${t('kill.forfeit')}</span>`
+        : '';
     if (m.killer) {
       const youKilled = m.killer === this.myId;
       const youDied = m.victim === this.myId;
@@ -1303,7 +1318,16 @@ export class Game {
         youKilled ? 'you' : youDied ? 'death' : 'normal',
       );
     } else {
-      const how = m.reason === 'terrain' ? 'CRASHED' : m.reason === 'missile' ? 'MISSILE' : m.reason === 'lightning' ? 'LIGHTNING' : forfeit ? 'FORFEIT' : 'SPLASHED';
+      const how =
+        m.reason === 'terrain'
+          ? t('kill.crashed')
+          : m.reason === 'missile'
+            ? t('kill.missile')
+            : m.reason === 'lightning'
+              ? t('kill.lightning')
+              : forfeit
+                ? t('kill.forfeit')
+                : t('kill.splashed');
       this.ui.killfeed(`${feedName(m.victimName, m.victim === this.myId)} <span class="kf-icon">⌁</span> <span class="kf-sys">${how}</span>`, m.victim === this.myId ? 'death' : 'normal');
     }
     const victim = this.remotes.get(m.victim);
@@ -1346,37 +1370,44 @@ export class Game {
     }
     if (m.killer === this.myId) {
       this.ui.hitMarker(true);
-      this.ui.toast(pilotKill ? 'PILOT KILL' : 'ENEMY DOWN', '+300 XP   +$220', 'good');
-      this.ui.alert(pilotKill ? 'PILOT KILL +300 XP  +$220' : 'KILL +300 XP  +$220');
+      this.ui.toast(pilotKill ? t('toast.pilotKill') : t('toast.enemyDown'), t('toast.killSub'), 'good');
+      this.ui.alert(pilotKill ? t('alert.pilotKill') : t('alert.kill'));
       this.lastKillFlashAt = performance.now();
       this.lastLocalHitAt = this.lastKillFlashAt;
     }
     if (m.victim === this.myId && this.mode !== 'dead' && this.mode !== 'hangar') {
       const detail =
         m.reason === 'pilot'
-          ? 'COCKPIT HIT'
+          ? t('death.detailCockpit')
           : m.reason === 'crash'
-            ? 'IMPACT WITH THE SEA'
+            ? t('death.detailSea')
             : m.reason === 'terrain'
-              ? 'TERRAIN IMPACT'
+              ? t('death.detailTerrain')
               : m.reason === 'wing'
-                ? 'WING SHEARED OFF'
+                ? t('death.detailWing')
                 : m.reason === 'missile'
-                  ? 'MISSILE IMPACT'
+                  ? t('death.detailMissile')
                   : m.reason === 'hangar'
-                    ? 'LEFT THE FIGHT'
+                    ? t('death.detailLeft')
                     : m.reason === 'lightning'
-                      ? 'STRUCK BY LIGHTNING'
+                      ? t('death.detailLightning')
                       : m.zone && m.zone !== 'fuselage'
-                        ? `${systemsLabel(m.zone).toUpperCase()} DAMAGE`
-                        : 'AIRFRAME DESTROYED';
-      this.die(m.killerName || (m.reason === 'hangar' ? 'THE HANGAR' : 'THE SEA'), m.reason, detail);
+                        ? t('death.detailZone', { zone: zoneLabel(m.zone) })
+                        : t('death.destroyed');
+      this.die(
+        m.killerName || (m.reason === 'hangar' ? t('death.theHangar') : t('death.theSea')),
+        m.reason,
+        detail,
+      );
     } else if (m.victim === this.myId && this.mode === 'hangar') {
-      const label = m.reason === 'hangar' ? 'FORFEIT' : m.reason === 'missile' ? 'MISSILE HIT' : 'SHOT DOWN';
-      const sub =
+      const label =
         m.reason === 'hangar'
-          ? 'Leaving combat counted as a death. Redeploy in 4s.'
-          : 'You were shot down before reaching the hangar.';
+          ? t('death.forfeit')
+          : m.reason === 'missile'
+            ? t('toast.missileHit')
+            : t('death.shotDown');
+      const sub =
+        m.reason === 'hangar' ? t('toast.forfeitSub') : t('toast.shotInHangarSub');
       this.ui.toast(label, sub, 'bad');
     }
   }
@@ -1389,7 +1420,7 @@ export class Game {
     this.sound.thunder(pan, dist, near);
     this.ui.lightningFlash();
     if (dist < 1100) this.shake = Math.max(this.shake, 0.25 + (1 - dist / 1100) * 0.9);
-    if (m.hit === this.myId) this.ui.toast('LIGHTNING STRIKE', 'The storm found you.', 'bad');
+    if (m.hit === this.myId) this.ui.toast(t('toast.lightning'), t('toast.lightningSub'), 'bad');
   }
 
   private onEnemyShot(id: string, p: Vec3, d: Vec3, speed: number, n = 1) {
@@ -1418,7 +1449,7 @@ export class Game {
         this.incomingLockWarned = false;
         this.sound.lockWarning('incoming', false);
         this.sound.missileAlarm();
-        this.ui.toast('MISSILE INBOUND', 'Break the lock — beam it or drag it into terrain.', 'bad');
+        this.ui.toast(t('toast.missileInbound'), t('toast.missileInboundSub'), 'bad');
       }
       return;
     }
@@ -1426,7 +1457,7 @@ export class Game {
     this.sound.lockWarning('incoming', true, m.ready, m.pct, m.lockTime, `in-${m.from}`);
     if (m.ready && !this.incomingLockWarned) {
       this.incomingLockWarned = true;
-      this.ui.toast('MISSILE LOCK', 'An enemy has you locked. Break now.', 'bad');
+      this.ui.toast(t('toast.missileLock'), t('toast.missileLockSub'), 'bad');
     } else if (!m.ready) {
       this.incomingLockWarned = false;
     }
@@ -1823,9 +1854,9 @@ export class Game {
       const k = WORLD_SOFT_LIMIT / radial;
       this.pos[0] *= k;
       this.pos[2] *= k;
-      this.ui.setCrosshairMsg('RETURN TO COMBAT AREA');
+      this.ui.setCrosshairMsg(t('hud.returnArea'));
     } else if (radial > 5400) {
-      this.ui.setCrosshairMsg('LEAVING COMBAT AREA');
+      this.ui.setCrosshairMsg(t('hud.leaveArea'));
     } else {
       this.ui.setCrosshairMsg(null);
     }
@@ -1855,7 +1886,7 @@ export class Game {
     this.net.send({ t: 'crash' });
     this.speed = 0;
     this.pos[1] = 3;
-    this.die('THE SEA', 'crash', 'IMPACT WITH THE SEA');
+    this.die(t('death.theSea'), 'crash', t('death.detailSea'));
   }
 
   private crashTerrain(ground: number) {
@@ -1865,7 +1896,7 @@ export class Game {
     this.net.send({ t: 'crash', terrain: true });
     this.speed = 0;
     this.pos[1] = ground + 1;
-    this.die('TERRAIN', 'terrain', 'TERRAIN IMPACT');
+    this.die(t('death.theTerrain'), 'terrain', t('death.detailTerrain'));
   }
 
   private tryFire(now: number, spec: PlaneSpec) {
@@ -1999,7 +2030,7 @@ export class Game {
               const impact = new THREE.Vector3(...add([r.pos.x, r.pos.y, r.pos.z], qRotate(localQ, local)));
               this.net.send({ t: 'hit', target: r.id, dmg: b.dmg, local });
               this.hitSpark(impact);
-              this.ui.hitZone(systemsLabel(zone), zone, this.mouseScreen.x, this.mouseScreen.y);
+              this.ui.hitZone(zoneLabel(zone), zone, this.mouseScreen.x, this.mouseScreen.y);
               this.ui.hitMarker();
               this.sound.hit(zone);
               this.lastLocalHitAt = performance.now();
